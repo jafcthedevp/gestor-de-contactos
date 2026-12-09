@@ -32,6 +32,11 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+# .env.example SÍ se versiona: documenta las variables sin valores reales
+!.env.example
+
+# fotos subidas por usuarios (datos personales, nunca al repo)
+/storage/
 
 # vercel
 .vercel
