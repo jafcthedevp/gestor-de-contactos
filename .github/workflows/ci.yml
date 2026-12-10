@@ -15,6 +15,12 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # BD efímera del job `migrations` (contenedor de servicio que se destruye al terminar).
+  # No es una credencial real. Los demás jobs la necesitan porque `npm ci` ejecuta
+  # `prisma generate`, y prisma.config.ts exige la variable aunque no se conecte.
+  DATABASE_URL: postgresql://ci:ci@localhost:5432/ci?schema=public
+
 jobs:
   quality:
     name: Lint · Typecheck · Build
@@ -33,6 +39,37 @@ jobs:
       - run: npm run build
         env:
           NEXT_TELEMETRY_DISABLED: "1"
+
+  migrations:
+    name: Migraciones sobre Postgres limpio
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17-alpine # misma versión que docker-compose.yml
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d ci"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Aplicar todas las migraciones desde cero
+        run: npm run db:deploy
+      # Falla (exit 2) si schema.prisma tiene cambios que ninguna migración refleja.
+      - name: El esquema coincide con las migraciones
+        run: npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
 
   secrets:
     name: Escaneo de secretos (gitleaks)

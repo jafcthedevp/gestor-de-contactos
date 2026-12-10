@@ -136,8 +136,9 @@ Nunca se "traga" un error (`catch {}` vacío) ni se reemplaza por un valor inven
 | `quality` | `npm ci` → ESLint → typecheck (`next typegen && tsc --noEmit`) → `next build` | ✅ activo |
 | `secrets` | gitleaks (binario con versión y checksum fijados) sobre **todo** el historial en cada push | ✅ activo |
 | `audit` | `npm audit --omit=dev --audit-level=high` | ✅ activo |
+| `migrations` | Postgres 17 de servicio: `prisma migrate deploy` desde cero + `migrate diff --exit-code` (falla si `schema.prisma` cambió sin migración) | ✅ activo |
 | `test` | Vitest: reglas puras (`lib/`, `schema.ts`) | ⏳ se agrega con el primer test |
-| `integration` | Vitest contra un Postgres de servicio: migraciones, índice único de DNI, repositorios | ⏳ se agrega con Prisma |
+| `integration` | Vitest contra el Postgres de servicio: índice único de DNI, repositorios | ⏳ se agrega con los repositorios |
 | `e2e` | Playwright: login, sesión persistente tras recargar, CRUD, acceso sin sesión bloqueado | ⏳ al final |
 
 Además: `codeql.yml` (análisis estático de seguridad, gratis en repos públicos) y Dependabot
