@@ -22,7 +22,7 @@ hojas de cálculo: sin datos perdidos, sin contactos duplicados y solo para usua
 - [x] Especificación y reglas de negocio
 - [x] Esqueleto Next.js 16 + TypeScript estricto + reglas de ESLint
 - [x] CI en GitHub Actions (lint, tipos, build, secretos, dependencias, CodeQL)
-- [ ] ⏳ Base de datos: Docker Compose + Prisma + migraciones
+- [x] Base de datos: PostgreSQL 17 en Docker + Prisma 7 + migración inicial (con índice parcial de DNI)
 - [ ] ⏳ Usuarios: script de creación y usuario de prueba
 - [ ] ⏳ Login con sesión persistente y logout
 - [ ] ⏳ Validaciones (zod) con pruebas unitarias
@@ -45,19 +45,34 @@ hojas de cálculo: sin datos perdidos, sin contactos duplicados y solo para usua
 ```bash
 git clone https://github.com/jafcthedevp/gestor-de-contactos.git
 cd gestor-de-contactos
+
+# 1. Variables de entorno: copia el ejemplo y cambia la contraseña
+#    (en POSTGRES_PASSWORD y dentro de DATABASE_URL). .env nunca se sube al repo.
+cp .env.example .env
+
+# 2. Base de datos (PostgreSQL 17 en Docker, solo accesible desde localhost)
+docker compose up -d --wait
+
+# 3. Dependencias (también genera el cliente de Prisma)
 npm ci
+
+# 4. Crear las tablas
+npm run db:deploy
+
+# 5. Levantar la app
 npm run dev            # http://localhost:3000
 ```
 
-⏳ **Base de datos y usuario de prueba**: se completan en la etapa de base de datos. El flujo
-previsto es:
+⏳ **Usuario de prueba** (`npm run db:seed`): se agrega en la etapa de usuarios.
 
-```bash
-cp .env.example .env          # completar valores (nunca subir .env)
-docker compose up -d          # PostgreSQL
-npx prisma migrate deploy     # crea las tablas
-npm run db:seed               # crea el usuario de prueba definido en .env
-```
+### Comandos de base de datos
+
+| Comando | Qué hace |
+| --- | --- |
+| `npm run db:deploy` | Aplica las migraciones pendientes (no crea migraciones nuevas) |
+| `npm run db:migrate` | Desarrollo: crea una migración a partir de cambios en `schema.prisma` y la aplica |
+| `docker compose down` | Detiene Postgres (los datos quedan en el volumen `pgdata`) |
+| `docker compose down -v` | Detiene Postgres **y borra todos los datos** |
 
 ### Comandos de verificación
 
@@ -141,6 +156,12 @@ erDiagram
 
 - Móviles y correos en tablas hijas porque son "uno o más".
 - El fijo es una columna porque es 0 o 1: la BD garantiza el máximo sin código extra.
+- IDs **UUID v7**: no revelan cuántos registros hay (como sí lo haría 1, 2, 3…) y se ordenan por fecha.
+- La BD es una **segunda barrera** detrás de la validación zod: índice único parcial de DNI
+  entre activos (`WHERE "deletedAt" IS NULL`), `CHECK` de formato de DNI y de correos en
+  minúsculas, y `UNIQUE (contacto, teléfono)` / `(contacto, correo)`. Prisma no expresa
+  índices parciales ni `CHECK`, así que viven en SQL dentro de la
+  [migración inicial](prisma/migrations).
 
 ### Sesión persistente
 
@@ -185,6 +206,10 @@ antes del commit.
 | Foto obligatoria al crear el contacto (R10) | **Cambiado**: foto opcional con avatar de inicial, para no bloquear el alta. |
 | Teléfono en un solo campo, aceptando `+51`/`51` dentro del número (R5) | **Cambiado**: el prefijo va en un desplegable y el número nunca se re-interpreta; el fijo pasó a un campo propio (R14). Elimina la ambigüedad de si el número ya trae el código de país. |
 | Usar NextAuth / arquitectura hexagonal completa | **Descartado**: ocultan o complican justo lo que hay que poder explicar. |
+| Instalar Prisma con `npm install prisma` | **Corregido**: el tag `latest` de npm apuntaba a `8.0.0-rc.42`, una versión candidata. Se fijó la última estable, **7.10.1**. |
+| `prisma init` generó `url: process.env["DATABASE_URL"]` | **Corregido**: con la variable vacía pasaba en silencio. Se usa `env("DATABASE_URL")`, que falla con un mensaje claro (lo que recomienda la propia documentación de v7). |
+| `prisma init` agregó ~80 archivos de "skills" para agentes (`.agents/skills/`) | **Descartado**: se ejecutó `init` en una carpeta temporal y solo se copió lo necesario. No se meten instrucciones de terceros en lo que lee el agente; se usaron solo como documentación de la versión instalada. |
+| Generar el cliente de Prisma en `postinstall` | **Ajustado**: se comprobó que, sin `DATABASE_URL`, `npm ci` falla. En lugar de relajar la config, el CI define la URL de su BD efímera. |
 | Escaneo de secretos con `gitleaks-action` en el CI | **Corregido tras fallar en el primer push**: la action escanea `primer_commit^..último` y el commit raíz no tiene padre, así que abortó sin escanear nada (0 bytes). Además, en pushes normales no revisa todo el historial. Se reemplazó por el binario de gitleaks con versión y checksum fijados, ejecutado sobre todo el historial. Se verificó en local: historial limpio, y un token falso en un repo temporal **sí** es detectado. |
 
 ### Cómo verifiqué lo que generó
@@ -195,7 +220,18 @@ antes del commit.
   temporal que rompía a propósito cada regla (`any`, `catch {}` vacío, `console.log`, `!`,
   `@ts-ignore`, `==`, `dangerouslySetInnerHTML`, índice sin comprobar) y se confirmó que
   ESLint y TypeScript marcaban cada uno.
-- **CI**: lint, tipos, build, escaneo de secretos y auditoría de dependencias en cada push.
+- **Restricciones de la BD probadas con SQL real** (en una transacción revertida): un DNI activo
+  duplicado, un DNI con letras, un correo en mayúsculas y un teléfono repetido son rechazados;
+  tras eliminar (soft delete) un contacto, su DNI se puede volver a usar.
+- **Que Prisma no rompa lo hecho a mano**: Prisma no conoce el índice parcial, así que podría
+  intentar borrarlo en la siguiente migración. Se generó una migración de prueba sin cambios
+  y salió vacía.
+- **Runtime, no solo compilación**: un script temporal comprobó que la app conecta, que con una
+  `DATABASE_URL` inválida no arranca (y el error no muestra el valor) y que importar la BD
+  desde un componente cliente falla por `server-only`.
+- **CI**: lint, tipos, build, escaneo de secretos, auditoría de dependencias y migraciones
+  aplicadas desde cero sobre un Postgres limpio, con verificación de que `schema.prisma` no
+  cambió sin su migración. Los workflows se validan en local con `actionlint`.
 - ⏳ Pruebas unitarias por regla de negocio, pruebas de integración contra Postgres y e2e.
 
 ---
