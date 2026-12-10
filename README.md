@@ -11,7 +11,7 @@ hojas de cálculo: sin datos perdidos, sin contactos duplicados y solo para usua
 
 | Documento | Contenido |
 | --- | --- |
-| [`docs/spec.md`](docs/spec.md) | **Fuente de verdad**: reglas de negocio R1–R14, modelo de datos, sesión, amenazas |
+| [`docs/spec.md`](docs/spec.md) | **Fuente de verdad**: reglas de negocio R1–R15, modelo de datos, sesión, amenazas |
 | [`docs/architecture.md`](docs/architecture.md) | Estructura de carpetas, capas, manejo de errores, CI |
 | [`CLAUDE.md`](CLAUDE.md) / [`AGENTS.md`](AGENTS.md) | Instrucciones y reglas con las que trabajó el agente de IA |
 
@@ -106,6 +106,7 @@ rápido. Detalle completo en [`docs/spec.md`](docs/spec.md#4-reglas-de-negocio).
 | R12 | Toda creación, edición y eliminación queda en un registro de auditoría | Saber quién cambió qué |
 | R13 | Tipo obligatorio: Cliente o Proveedor | El caso habla de ambos |
 | R14 | Teléfono fijo opcional (uno), formato peruano: Lima `01` + 7 dígitos, provincias `0` + código 41–84 + 6 dígitos | Muchos proveedores tienen central fija; campo aparte = regla simple |
+| R15 | Restaurar un eliminado solo si ningún contacto activo usa su DNI | R11 libera el DNI; restaurar sin esta regla rompería R3 |
 
 ---
 
@@ -179,11 +180,11 @@ Sesión guardada en la base de datos (sin librería de autenticación, para pode
 | Riesgo | Qué hicimos |
 | --- | --- |
 | Contraseñas filtradas | Hash **argon2id**; mensaje de error genérico al fallar el login |
-| Fuerza bruta | Límite de intentos fallidos por email + IP |
+| Fuerza bruta | 10 intentos fallidos por email + IP → bloqueo de 15 min (se bloquea la pareja, no la cuenta) |
 | Páginas sin protección | La sesión se valida en el servidor en cada página y acción (el `proxy` de Next es solo un primer filtro) |
 | Archivos maliciosos | Tipo por *magic bytes*, límite de tamaño, re-codificación, nombre aleatorio, guardados **fuera de `public/`** y servidos solo con sesión |
 | Datos personales | Fotos privadas, DNI enmascarado en el listado, nada de datos personales en logs |
-| Uso abusivo | Límite de peticiones por usuario en las acciones que escriben |
+| Uso abusivo | 30 escrituras por minuto por usuario |
 | Claves en el repo | `.env` ignorado, `.env.example` sin valores reales, gitleaks en CI sobre todo el historial |
 | Dependencias vulnerables | `npm audit` en CI, Dependabot, CodeQL |
 
@@ -243,7 +244,7 @@ antes del commit.
 
 - Roles y permisos (p. ej. solo un administrador elimina contactos).
 - Recuperación de contraseña por correo.
-- Restaurar contactos eliminados desde la interfaz (hoy el dato se conserva, pero sin pantalla).
+- Restaurar contactos eliminados desde la interfaz (la regla ya está definida en R15; falta la pantalla).
 - Más países en el desplegable de prefijos, cada uno con sus reglas de número.
 - Rate limit en un almacén compartido (Redis) si la app corre en más de una instancia.
 - Importar contactos desde las hojas de cálculo existentes, con detección de duplicados por DNI.

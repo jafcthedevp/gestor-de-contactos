@@ -28,7 +28,7 @@ Una pequeña empresa guarda clientes y proveedores en hojas de cálculo:
 ```
 User (id, email UNIQUE, passwordHash, name, createdAt)
 Session (id, tokenHash UNIQUE, userId → User, expiresAt, createdAt)
-Contact (id, type[CLIENTE|PROVEEDOR], firstNames, lastNames, dni, photoKey NULL,
+Contact (id, type[CLIENTE|PROVEEDOR], firstNames, lastNames, searchName, dni, photoKey NULL,
          landlinePhone NULL (E.164, R14), createdAt, updatedAt, deletedAt NULL, createdById → User, updatedById → User)
 ContactPhone (id, contactId → Contact, number E.164, label?)
 ContactEmail (id, contactId → Contact, email, label?)
@@ -38,6 +38,9 @@ AuditLog (id, userId → User, action, contactId, at, diff JSON)
 - Móviles y correos en tablas hijas (1:N) porque un contacto tiene "uno o más".
 - El fijo es una columna de `Contact` porque es 0 o 1: la BD garantiza el máximo sin lógica extra.
 - `dni` único **solo entre contactos no eliminados** (índice único parcial `WHERE deletedAt IS NULL`).
+- `searchName` es un dato **derivado**, no lo escribe el usuario: `firstNames + " " + lastNames`
+  en minúsculas y sin tildes (§5). Lo calcula el servidor en cada alta y edición, en un solo lugar.
+  Existe porque la búsqueda de Postgres (`ILIKE`) no ignora tildes: `'José' ILIKE '%jose%'` es falso.
 
 ## 4. Reglas de negocio
 
@@ -60,11 +63,27 @@ reutiliza el mismo esquema solo para dar feedback rápido.
 | R12 | Cada creación, edición y eliminación queda en `AuditLog` con usuario y fecha.                                                                                                                                                                                                                                                                                         | Trazabilidad.                                                                         |
 | R13 | Tipo de contacto obligatorio: Cliente o Proveedor.                                                                                                                                                                                                                                                                                                                    | El caso habla de ambos.                                                               |
 | R14 | Teléfono fijo: campo **opcional**, uno por contacto, solo Perú (sin desplegable). Se escribe como se marca dentro del país: **Lima** `01` + 7 dígitos; **provincias** `0` + código de área de 2 dígitos (41–84) + 6 dígitos. El `0` inicial es opcional; se eliminan espacios y guiones. Se guarda en E.164 sin el `0` (`01 1234567` → `+5111234567`). | Muchos proveedores tienen central fija. Separarlo del móvil deja una regla simple por campo. |
+| R15 | Restaurar un contacto eliminado solo se permite si **ningún contacto activo** tiene su DNI. Si lo tiene, se rechaza con `DNI_DUPLICADO` indicando cuál es el contacto activo; el índice único de R3 lo garantiza también ante dos operaciones simultáneas. La restauración queda en `AuditLog` (R12). La pantalla para restaurar está **fuera del alcance** de esta entrega; la regla fija cómo debe comportarse cuando se construya. | R11 promete que se puede recuperar, pero el DNI liberado pudo reutilizarse: restaurar sin esta regla rompería R3. |
 
 ## 5. Búsqueda
 
 Un solo cuadro de texto que busca (sin distinguir mayúsculas ni tildes) en nombres, apellidos,
 DNI, teléfono (móvil o fijo) y correo. Filtro opcional por tipo. Paginado de 20 en 20, en el servidor.
+Solo contactos activos (R11).
+
+El texto se limpia una vez (recortar y colapsar espacios) y se compara así; un contacto aparece si
+coincide **cualquiera** de las filas:
+
+| Campo | Dónde está | Qué se compara |
+| --- | --- | --- |
+| Nombres y apellidos | `contacts.searchName` | El texto en minúsculas y sin tildes, partido en palabras: **cada palabra** debe aparecer, en cualquier orden (`perez jose` encuentra a "José Pérez"). La ñ se trata como n (`pena` encuentra "Peña"). |
+| Correo | `contact_emails.email` | El texto en minúsculas, contenido en algún correo. |
+| DNI | `contacts.dni` | Solo si el texto, sin espacios ni guiones, son solo dígitos: contenido en el DNI. |
+| Móvil | `contact_phones.number` | Solo si el texto, sin espacios, guiones ni `+`, son solo dígitos: contenido en algún móvil (`987 654 321` → `987654321`). |
+| Fijo | `contacts.landlinePhone` | Igual que el móvil, pero quitando un `0` inicial (`01 1234567` → `11234567`), porque R14 guarda el fijo sin el `0`. |
+
+Móvil y fijo siguen en columnas distintas (R4, R14); la búsqueda solo consulta las dos.
+La normalización del texto es una función pura con sus pruebas, la misma que calcula `searchName`.
 
 ## 6. Autenticación y sesión persistente
 
@@ -82,7 +101,7 @@ token y en la BD **solo su hash SHA-256** (si se filtra la BD, no se pueden secu
 | Amenaza                        | Mitigación                                                                                                                                                    |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Robo de contraseñas            | argon2id; mensaje de error genérico ("credenciales inválidas").                                                                                               |
-| Fuerza bruta                   | Límite de intentos fallidos por email+IP en ventana de 15 min.                                                                                                |
+| Fuerza bruta                   | **10 intentos fallidos** de un mismo email desde una misma IP → esa pareja queda bloqueada **15 minutos**. Se bloquea la pareja email+IP, **no la cuenta** (si no, un atacante podría dejar sin acceso al usuario real). Un login correcto reinicia el contador. Mensaje genérico ("Demasiados intentos, espera unos minutos") que no revela si el email existe. Valores en variables de entorno. |
 | Acceso sin login               | Verificación de sesión en cada página y en cada acción del servidor.                                                                                          |
 | CSRF                           | `SameSite=Lax` + chequeo de `Origin` que hace Next.js en Server Actions.                                                                                      |
 | XSS                            | React escapa por defecto; prohibido `dangerouslySetInnerHTML`; cabeceras de seguridad (CSP).                                                                  |
@@ -90,13 +109,15 @@ token y en la BD **solo su hash SHA-256** (si se filtra la BD, no se pueden secu
 | Archivo malicioso subido       | Magic bytes, límite de tamaño, re-codificación con `sharp`, nombre aleatorio (UUID), guardado **fuera de** `public/` y servido por una ruta que exige sesión. |
 | Exposición de datos personales | Fotos privadas; DNI enmascarado en el listado (`****5678`); `.env` fuera del repo.                                                                            |
 | Secretos en el repo            | `.env` en `.gitignore`; `.env.example` sin valores reales; escaneo de secretos (gitleaks) en CI.                                                              |
-| Uso excesivo del servidor      | Límite de peticiones por usuario autenticado en acciones que escriben (crear/editar/eliminar/subir foto). Al superarlo: error "demasiadas solicitudes" y no se procesa. Valores en variables de entorno, no en el código. |
+| Uso excesivo del servidor      | **30 escrituras por minuto** por usuario autenticado (crear/editar/eliminar/subir foto). Al superarlo: error "demasiadas solicitudes" y no se procesa. Valores en variables de entorno, no en el código. |
 
 ## 8. Decisiones
 
 - [x] R10: foto opcional; sin foto se muestra avatar con la inicial del primer nombre.
 - [x] R5: el prefijo del móvil viene de un desplegable y se confía en él (solo se valida que esté en la lista); el usuario escribe solo el número.
 - [x] R14: el fijo es un campo aparte, opcional y único.
-- [ ] R5: ¿se agregan más países al desplegable? Cada país nuevo necesita sus reglas de número en esta spec.
+- [x] R5: por ahora **solo `+51`**. Agregar un país exige primero escribir sus reglas de número en esta spec.
 - [x] Rate limit por usuario en escrituras (sección 7).
-- [ ] Valores del rate limit. Propuesta: login 5 intentos fallidos / 15 min por email+IP; escrituras 30 / min por usuario.
+- [x] Valores del rate limit: login 10 intentos fallidos por email+IP → bloqueo de 15 min; escrituras 30 / min por usuario (sección 7).
+- [x] Búsqueda sin tildes con la columna derivada `searchName` en vez de la extensión `unaccent`: Prisma la consulta sin SQL a mano y la normalización se prueba con Vitest (sección 5).
+- [x] R15: restaurar solo si el DNI no está en uso por un contacto activo; la pantalla queda como mejora.
