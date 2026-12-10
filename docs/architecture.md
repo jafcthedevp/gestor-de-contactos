@@ -1,0 +1,151 @@
+# Arquitectura
+
+> Qué estructura seguimos, por qué, y qué descartamos. Complementa a `docs/spec.md`
+> (qué hace el sistema); este archivo dice **cómo** está organizado.
+
+## 1. Estilo: monolito modular por *features* con capas
+
+Un solo proyecto Next.js (pantallas + servidor) y una base PostgreSQL. Dentro, el código se
+agrupa **por funcionalidad** (`contacts`, `auth`) y cada funcionalidad tiene las mismas capas.
+
+```
+Navegador
+   │  cookie de sesión
+   ▼
+src/proxy.ts ─────────── chequeo optimista: sin cookie → redirige a /login
+   │                     (NO es la barrera de seguridad; ver docs de Next 16)
+   ▼
+app/ (página o Server Action)
+   │  1. requireUser()        ← valida la sesión contra la BD (barrera real)
+   │  2. rateLimit(user)      ← solo en escrituras
+   │  3. schema.parse(input)  ← zod, reglas R1–R13
+   ▼
+features/<x>/service.ts ──── casos de uso: reglas que necesitan BD (DNI duplicado,
+   │                         auditoría, foto) — devuelve Result<T>
+   ▼
+features/<x>/repository.ts ─ único lugar con Prisma; devuelve DTOs, no filas crudas
+   ▼
+PostgreSQL (restricciones: UNIQUE parcial de DNI, FKs, NOT NULL)
+```
+
+### Por qué así
+
+- **Capas** → cada cosa tiene un solo lugar: validar está en `schema.ts`, las reglas en
+  `service.ts`, el SQL en `repository.ts`. En la entrevista se puede señalar dónde vive cada regla.
+- **Por feature** → todo lo de contactos está junto; no hay que saltar entre carpetas gigantes
+  `controllers/`, `models/`, `services/`.
+- **Data Access Layer** → es lo que recomienda la propia documentación de Next 16
+  (`node_modules/next/dist/docs/app/guides/data-security.md`): solo servidor, autoriza, devuelve DTOs.
+
+### Qué descartamos
+
+| Alternativa | Por qué no |
+| --- | --- |
+| Hexagonal completa (puertos + adaptadores, interfaces por repositorio) | Con una sola BD y una sola implementación por puerto, las interfaces agregan indirección sin beneficio en 72 h. Tomamos la idea útil (el dominio no depende de Prisma: `schema.ts` y `lib/` son puros) sin la ceremonia. |
+| API REST separada + SPA | El enunciado pide monolito; duplicaría auth, CORS y despliegue. |
+| Lógica directamente en los componentes | Next lo permite, pero mezcla autorización, SQL y UI; difícil de testear y auditar. |
+| NextAuth/Auth.js | Funciona, pero oculta justo lo que se evalúa (sesión persistente). Una sesión en BD propia son ~80 líneas que se pueden explicar línea por línea. |
+
+## 2. Estructura de carpetas
+
+```
+src/
+├── app/                        # Rutas. Delgado: arma la página y llama a features/
+│   ├── (auth)/login/
+│   ├── (app)/contacts/         # listado, [id], new, [id]/edit
+│   ├── api/photos/[key]/       # sirve fotos SOLO con sesión
+│   ├── error.tsx               # error inesperado → mensaje genérico
+│   └── layout.tsx
+├── features/
+│   ├── auth/
+│   │   ├── actions.ts          # login / logout (Server Actions)
+│   │   ├── service.ts
+│   │   ├── schema.ts
+│   │   └── components/
+│   └── contacts/
+│       ├── actions.ts          # create / update / delete
+│       ├── queries.ts          # lecturas para Server Components (list, getById)
+│       ├── service.ts
+│       ├── repository.ts
+│       ├── schema.ts           # zod: R1–R10, R13  (puro, usable en cliente)
+│       ├── dto.ts              # tipos que salen hacia la UI
+│       ├── components/
+│       └── *.test.ts
+├── server/                     # transversal, solo servidor (import 'server-only')
+│   ├── db.ts                   # PrismaClient único
+│   ├── env.ts                  # variables de entorno validadas con zod
+│   ├── session.ts              # crear/validar/renovar/borrar sesión, requireUser()
+│   ├── password.ts             # argon2id
+│   ├── rate-limit.ts
+│   ├── storage.ts              # guardar/leer/borrar fotos en STORAGE_DIR
+│   ├── audit.ts                # AuditLog (R12)
+│   └── logger.ts
+├── lib/                        # puro: sin BD, sin Next, 100 % testeable
+│   ├── result.ts               # Result<T, E>
+│   ├── errors.ts               # códigos de error de dominio
+│   ├── peru-phone.ts           # R5
+│   ├── dni.ts                  # R2, enmascarado
+│   └── image-signature.ts      # magic bytes (R9)
+├── components/ui/              # Button, Input, Avatar, etc. (sin lógica de negocio)
+└── proxy.ts
+prisma/
+├── schema.prisma
+├── migrations/                 # incluye SQL del índice único parcial de DNI
+└── seed.ts                     # usuario de prueba
+scripts/create-user.ts          # npm run user:create
+```
+
+### Reglas de dependencia (se hacen cumplir con ESLint + `server-only`)
+
+```
+app  →  features  →  server, lib
+components/ui  →  lib   (nunca server)
+lib  →  (nada del proyecto)
+```
+
+- Un componente cliente (`"use client"`) nunca importa `server/` ni `repository.ts`.
+- Una feature no importa archivos internos de otra feature.
+
+## 3. Manejo de errores
+
+Dos tipos de error, tratados distinto:
+
+| Tipo | Ejemplos | Cómo se maneja |
+| --- | --- | --- |
+| **Esperado** (de negocio) | validación, DNI duplicado (Prisma `P2002`), no encontrado, rate limit | Se devuelve `Result` tipado: `{ ok: false, error: { code, message, fieldErrors? } }`. La UI muestra el mensaje en el campo. No es una excepción. |
+| **Inesperado** | BD caída, bug, disco lleno | Se lanza; se registra en el log **sin datos personales** con un id de referencia; el usuario ve "Ocurrió un error (ref. abc123)" vía `error.tsx`. Nunca se muestra stack ni SQL. |
+
+Nunca se "traga" un error (`catch {}` vacío) ni se reemplaza por un valor inventado.
+
+## 4. Diseño de interfaz
+
+- Tailwind + componentes propios mínimos en `components/ui/` (sin librería de componentes
+  pesada: cada componente se puede explicar).
+- Pantallas: login · listado con buscador y filtro de tipo · detalle · formulario (crear/editar).
+- Formularios accesibles: `<label>` en cada campo, errores asociados con `aria-describedby`,
+  foco al primer error, funcionan sin JavaScript (Server Actions + `<form>`).
+- Móviles: desplegable de prefijo (`+51`) + número (R5). Fijo: un campo opcional aparte (R14). Avatar con inicial cuando no hay foto (R10).
+- Responsive: el listado pasa de tabla a tarjetas en móvil.
+
+## 5. Integración continua (GitHub Actions)
+
+`.github/workflows/ci.yml`, en cada push y pull request a `master`:
+
+| Job | Qué verifica | Estado |
+| --- | --- | --- |
+| `quality` | `npm ci` → ESLint → typecheck (`next typegen && tsc --noEmit`) → `next build` | ✅ activo |
+| `secrets` | gitleaks sobre todo el historial (que no se haya commiteado una clave) | ✅ activo |
+| `audit` | `npm audit --omit=dev --audit-level=high` | ✅ activo |
+| `test` | Vitest: reglas puras (`lib/`, `schema.ts`) | ⏳ se agrega con el primer test |
+| `integration` | Vitest contra un Postgres de servicio: migraciones, índice único de DNI, repositorios | ⏳ se agrega con Prisma |
+| `e2e` | Playwright: login, sesión persistente tras recargar, CRUD, acceso sin sesión bloqueado | ⏳ al final |
+
+Además: `codeql.yml` (análisis estático de seguridad, gratis en repos públicos) y Dependabot
+para npm y para las propias Actions.
+
+**Buenas prácticas aplicadas**: permisos mínimos (`contents: read`), Actions fijadas por SHA
+(evita que una etiqueta movida inyecte código), `concurrency` para cancelar ejecuciones viejas,
+caché de npm, versión de Node desde `.nvmrc` (la misma en local y CI).
+
+**Decisión**: el pipeline crece junto con el código. Un job que llama a `npm test` sin tests
+tendría que usar `--passWithNoTests`, es decir, pasaría sin verificar nada.
