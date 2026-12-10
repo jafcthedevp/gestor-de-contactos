@@ -1,36 +1,211 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Gestor de contactos
 
-## Getting Started
+[![CI](https://github.com/jafcthedevp/gestor-de-contactos/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/jafcthedevp/gestor-de-contactos/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/jafcthedevp/gestor-de-contactos/actions/workflows/codeql.yml/badge.svg?branch=master)](https://github.com/jafcthedevp/gestor-de-contactos/actions/workflows/codeql.yml)
 
-First, run the development server:
+Sistema web para que una pequeña empresa gestione sus **clientes y proveedores** en lugar de
+hojas de cálculo: sin datos perdidos, sin contactos duplicados y solo para usuarios autorizados.
+
+> **Estado: en desarrollo.** Este README se actualiza en cada etapa. Lo marcado con ⏳ todavía
+> no existe en el código; no se documenta como hecho algo que no lo está.
+
+| Documento | Contenido |
+| --- | --- |
+| [`docs/spec.md`](docs/spec.md) | **Fuente de verdad**: reglas de negocio R1–R14, modelo de datos, sesión, amenazas |
+| [`docs/architecture.md`](docs/architecture.md) | Estructura de carpetas, capas, manejo de errores, CI |
+| [`CLAUDE.md`](CLAUDE.md) / [`AGENTS.md`](AGENTS.md) | Instrucciones y reglas con las que trabajó el agente de IA |
+
+---
+
+## Avance
+
+- [x] Especificación y reglas de negocio
+- [x] Esqueleto Next.js 16 + TypeScript estricto + reglas de ESLint
+- [x] CI en GitHub Actions (lint, tipos, build, secretos, dependencias, CodeQL)
+- [ ] ⏳ Base de datos: Docker Compose + Prisma + migraciones
+- [ ] ⏳ Usuarios: script de creación y usuario de prueba
+- [ ] ⏳ Login con sesión persistente y logout
+- [ ] ⏳ Validaciones (zod) con pruebas unitarias
+- [ ] ⏳ CRUD de contactos con foto
+- [ ] ⏳ Búsqueda y paginado
+- [ ] ⏳ Pruebas end-to-end (Playwright)
+
+---
+
+## Cómo levantar el proyecto
+
+### Requisitos
+
+- **Node.js 24** (versión fijada en `.nvmrc`; con nvm: `nvm use`)
+- **Docker Desktop** (para PostgreSQL)
+- Git
+
+### Pasos
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+git clone https://github.com/jafcthedevp/gestor-de-contactos.git
+cd gestor-de-contactos
+npm ci
+npm run dev            # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+⏳ **Base de datos y usuario de prueba**: se completan en la etapa de base de datos. El flujo
+previsto es:
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+cp .env.example .env          # completar valores (nunca subir .env)
+docker compose up -d          # PostgreSQL
+npx prisma migrate deploy     # crea las tablas
+npm run db:seed               # crea el usuario de prueba definido en .env
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+### Comandos de verificación
 
-## Learn More
+| Comando | Qué hace |
+| --- | --- |
+| `npm run lint` | ESLint sin advertencias permitidas |
+| `npm run typecheck` | Genera tipos de rutas de Next y ejecuta `tsc --noEmit` |
+| `npm run check` | Los dos anteriores (lo mismo que exige el CI) |
+| `npm run build` | Build de producción |
 
-To learn more about Next.js, take a look at the following resources:
+---
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Reglas de negocio
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Todas se validan **en el servidor**; la pantalla solo repite la validación para dar feedback
+rápido. Detalle completo en [`docs/spec.md`](docs/spec.md#4-reglas-de-negocio).
 
-## Deploy on Vercel
+| # | Regla | Por qué |
+| --- | --- | --- |
+| R1 | Nombres y apellidos obligatorios, 2–80 caracteres, solo letras (con tildes y ñ), espacios, apóstrofo y guion | Evita basura y duplicados por espacios |
+| R2 | DNI de exactamente 8 dígitos | Formato del DNI peruano |
+| R3 | **No hay dos contactos activos con el mismo DNI**, garantizado por un índice único en la BD | Es el problema principal (duplicados); validar solo en la app tiene condición de carrera |
+| R4 | De 1 a 5 teléfonos móviles | El caso pide "uno o más"; el tope evita abuso |
+| R5 | Móvil = prefijo de país (desplegable, hoy solo `+51`) + número de 9 dígitos que empieza en 9; se guarda en E.164 | El desplegable elimina la ambigüedad de "¿ya trae el 51?"; E.164 permite detectar repetidos |
+| R6 | De 1 a 5 correos válidos, guardados en minúsculas | Evita duplicados por mayúsculas |
+| R7 | Sin teléfonos ni correos repetidos dentro de un contacto | Datos limpios |
+| R8 | Un contacto nunca queda sin medio de contacto (lo garantizan R4 y R6) | Responde a la pregunta del enunciado |
+| R9 | Foto JPEG/PNG/WebP, máx. 2 MB; tipo verificado por *magic bytes*; se re-codifica a WebP sin metadatos | Archivos disfrazados y fuga de GPS/EXIF |
+| R10 | Foto **opcional**; sin foto se muestra un avatar con la inicial | No bloquear el alta por no tener foto |
+| R11 | Eliminar es lógico (*soft delete*); libera el DNI | "Se pierden datos": se puede recuperar y auditar |
+| R12 | Toda creación, edición y eliminación queda en un registro de auditoría | Saber quién cambió qué |
+| R13 | Tipo obligatorio: Cliente o Proveedor | El caso habla de ambos |
+| R14 | Teléfono fijo opcional (uno), formato peruano: Lima `01` + 7 dígitos, provincias `0` + código 41–84 + 6 dígitos | Muchos proveedores tienen central fija; campo aparte = regla simple |
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+---
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Decisiones principales
+
+### Stack
+
+| Pieza | Elección | Por qué |
+| --- | --- | --- |
+| Framework | **Next.js 16** (App Router, Server Actions) | Pantallas y servidor en un solo proyecto (monolito), TypeScript de punta a punta |
+| Base de datos | **PostgreSQL** en Docker | Relacional; soporta el índice único **parcial** que necesita R3 + R11 |
+| ORM | **Prisma** | Consultas parametrizadas (sin inyección SQL), migraciones versionadas, tipos generados |
+| Validación | **zod** | Un esquema compartido servidor/cliente; los tipos se derivan del esquema |
+| Estilos | Tailwind CSS | Sin librería de componentes pesada: cada componente se puede explicar |
+
+### Arquitectura
+
+Monolito modular **por funcionalidad, con capas**. Resumen (detalle en
+[`docs/architecture.md`](docs/architecture.md)):
+
+```
+app/ (rutas)  →  features/<x>/actions → service → repository  →  PostgreSQL
+                              ↘ schema.ts (zod, reglas puras)
+```
+
+Descarté una arquitectura hexagonal completa: con una sola base de datos, las interfaces por
+repositorio agregan indirección sin beneficio en un proyecto de este tamaño.
+
+### Modelo de datos
+
+```mermaid
+erDiagram
+    User ||--o{ Session : tiene
+    User ||--o{ AuditLog : registra
+    Contact ||--|{ ContactPhone : "1..5 móviles"
+    Contact ||--|{ ContactEmail : "1..5 correos"
+    Contact ||--o{ AuditLog : "historial"
+    Contact {
+        string type "CLIENTE | PROVEEDOR"
+        string firstNames
+        string lastNames
+        string dni "único entre activos"
+        string landlinePhone "opcional, E.164"
+        string photoKey "opcional"
+        datetime deletedAt "soft delete"
+    }
+```
+
+- Móviles y correos en tablas hijas porque son "uno o más".
+- El fijo es una columna porque es 0 o 1: la BD garantiza el máximo sin código extra.
+
+### Sesión persistente
+
+Sesión guardada en la base de datos (sin librería de autenticación, para poder explicar cada paso):
+
+1. Al iniciar sesión se genera un token aleatorio de 32 bytes.
+2. El navegador recibe el token en una cookie `HttpOnly`, `SameSite=Lax`, `Secure` en producción,
+   con duración de **30 días** → sobrevive a recargas y a cerrar el navegador.
+3. La BD guarda **solo el hash SHA-256** del token: si se filtra la BD, no se pueden robar sesiones.
+4. Expiración deslizante: si quedan menos de 15 días, se renueva al usarla.
+5. Cerrar sesión borra la fila y la cookie.
+
+### Seguridad
+
+| Riesgo | Qué hicimos |
+| --- | --- |
+| Contraseñas filtradas | Hash **argon2id**; mensaje de error genérico al fallar el login |
+| Fuerza bruta | Límite de intentos fallidos por email + IP |
+| Páginas sin protección | La sesión se valida en el servidor en cada página y acción (el `proxy` de Next es solo un primer filtro) |
+| Archivos maliciosos | Tipo por *magic bytes*, límite de tamaño, re-codificación, nombre aleatorio, guardados **fuera de `public/`** y servidos solo con sesión |
+| Datos personales | Fotos privadas, DNI enmascarado en el listado, nada de datos personales en logs |
+| Uso abusivo | Límite de peticiones por usuario en las acciones que escriben |
+| Claves en el repo | `.env` ignorado, `.env.example` sin valores reales, gitleaks en CI sobre todo el historial |
+| Dependencias vulnerables | `npm audit` en CI, Dependabot, CodeQL |
+
+---
+
+## Cómo trabajé con la IA
+
+**Agente**: Claude Code (Claude Opus), guiado por [`CLAUDE.md`](CLAUDE.md) y por la spec.
+
+**Método**: primero la spec, después el código. Las reglas de negocio se escriben en
+`docs/spec.md` y se revisan **antes** de implementar; el agente debe citar la regla que
+implementa (p. ej. "R5") y detenerse si algo no está definido. Cada etapa se revisa como diff
+antes del commit.
+
+### Qué propuso la IA que corregí o descarté
+
+| Propuesta | Qué pasó |
+| --- | --- |
+| `create-next-app` generó un `.gitignore` con `.env*` | **Corregido**: también ignoraba `.env.example`, que debe subirse. Se agregó la excepción y se verificó con `git check-ignore`. |
+| Foto obligatoria al crear el contacto (R10) | **Cambiado**: foto opcional con avatar de inicial, para no bloquear el alta. |
+| Teléfono en un solo campo, aceptando `+51`/`51` dentro del número (R5) | **Cambiado**: el prefijo va en un desplegable y el número nunca se re-interpreta; el fijo pasó a un campo propio (R14). Elimina la ambigüedad de si el número ya trae el código de país. |
+| Usar NextAuth / arquitectura hexagonal completa | **Descartado**: ocultan o complican justo lo que hay que poder explicar. |
+
+### Cómo verifiqué lo que generó
+
+- **Documentación de la versión instalada**: Next 16 cambió APIs (p. ej. `middleware` → `proxy`).
+  El agente consultó la documentación incluida en `node_modules/next/dist/docs/` en lugar de su memoria.
+- **Pruebas en negativo de las herramientas**: no basta con que el lint pase. Se creó un archivo
+  temporal que rompía a propósito cada regla (`any`, `catch {}` vacío, `console.log`, `!`,
+  `@ts-ignore`, `==`, `dangerouslySetInnerHTML`, índice sin comprobar) y se confirmó que
+  ESLint y TypeScript marcaban cada uno.
+- **CI**: lint, tipos, build, escaneo de secretos y auditoría de dependencias en cada push.
+- ⏳ Pruebas unitarias por regla de negocio, pruebas de integración contra Postgres y e2e.
+
+---
+
+## Qué mejoraría con más tiempo
+
+*(Lista inicial; se completa al cerrar el proyecto.)*
+
+- Roles y permisos (p. ej. solo un administrador elimina contactos).
+- Recuperación de contraseña por correo.
+- Restaurar contactos eliminados desde la interfaz (hoy el dato se conserva, pero sin pantalla).
+- Más países en el desplegable de prefijos, cada uno con sus reglas de número.
+- Rate limit en un almacén compartido (Redis) si la app corre en más de una instancia.
+- Importar contactos desde las hojas de cálculo existentes, con detección de duplicados por DNI.
