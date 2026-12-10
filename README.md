@@ -185,6 +185,7 @@ antes del commit.
 | Foto obligatoria al crear el contacto (R10) | **Cambiado**: foto opcional con avatar de inicial, para no bloquear el alta. |
 | Teléfono en un solo campo, aceptando `+51`/`51` dentro del número (R5) | **Cambiado**: el prefijo va en un desplegable y el número nunca se re-interpreta; el fijo pasó a un campo propio (R14). Elimina la ambigüedad de si el número ya trae el código de país. |
 | Usar NextAuth / arquitectura hexagonal completa | **Descartado**: ocultan o complican justo lo que hay que poder explicar. |
+| Escaneo de secretos con `gitleaks-action` en el CI | **Corregido tras fallar en el primer push**: la action escanea `primer_commit^..último` y el commit raíz no tiene padre, así que abortó sin escanear nada (0 bytes). Además, en pushes normales no revisa todo el historial. Se reemplazó por el binario de gitleaks con versión y checksum fijados, ejecutado sobre todo el historial. Se verificó en local: historial limpio, y un token falso en un repo temporal **sí** es detectado. |
 
 ### Cómo verifiqué lo que generó
 

@@ -134,7 +134,7 @@ Nunca se "traga" un error (`catch {}` vacío) ni se reemplaza por un valor inven
 | Job | Qué verifica | Estado |
 | --- | --- | --- |
 | `quality` | `npm ci` → ESLint → typecheck (`next typegen && tsc --noEmit`) → `next build` | ✅ activo |
-| `secrets` | gitleaks sobre todo el historial (que no se haya commiteado una clave) | ✅ activo |
+| `secrets` | gitleaks (binario con versión y checksum fijados) sobre **todo** el historial en cada push | ✅ activo |
 | `audit` | `npm audit --omit=dev --audit-level=high` | ✅ activo |
 | `test` | Vitest: reglas puras (`lib/`, `schema.ts`) | ⏳ se agrega con el primer test |
 | `integration` | Vitest contra un Postgres de servicio: migraciones, índice único de DNI, repositorios | ⏳ se agrega con Prisma |
