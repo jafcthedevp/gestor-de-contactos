@@ -1,0 +1,119 @@
+// Modelo de datos — fuente: docs/spec.md §3. Las reglas se citan como Rn.
+//
+// Restricciones que Prisma no expresa y viven en SQL dentro de la migración inicial:
+//   - Índice único PARCIAL de DNI solo entre contactos activos (R3 + R11).
+//   - CHECK de formato de DNI (R2) como segunda barrera detrás de zod.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum ContactType {
+  CLIENTE
+  PROVEEDOR
+}
+
+enum AuditAction {
+  CREATE
+  UPDATE
+  DELETE
+}
+
+model User {
+  // UUID v7: no revela cuántos registros hay (a diferencia de 1, 2, 3…) y es ordenable por fecha.
+  id           String   @id @default(uuid(7)) @db.Uuid
+  email        String   @unique @db.VarChar(254) // se guarda en minúsculas
+  name         String   @db.VarChar(100)
+  passwordHash String // argon2id (incluye sal y parámetros)
+  createdAt    DateTime @default(now())
+
+  sessions        Session[]
+  createdContacts Contact[]  @relation("ContactCreatedBy")
+  updatedContacts Contact[]  @relation("ContactUpdatedBy")
+  auditLogs       AuditLog[]
+
+  @@map("users")
+}
+
+model Session {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  // Solo el hash SHA-256 (hex) del token; el token en claro vive únicamente en la cookie.
+  tokenHash String   @unique @db.Char(64)
+  userId    String   @db.Uuid
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model Contact {
+  id            String      @id @default(uuid(7)) @db.Uuid
+  type          ContactType // R13
+  firstNames    String      @db.VarChar(80) // R1
+  lastNames     String      @db.VarChar(80) // R1
+  dni           String      @db.Char(8) // R2, R3 (ver índice parcial en la migración)
+  landlinePhone String?     @db.VarChar(16) // R14, E.164
+  photoKey      String?     @db.VarChar(64) // R10: nombre del archivo en STORAGE_DIR, nunca una ruta
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+  deletedAt     DateTime? // R11: eliminación lógica
+  createdById   String      @db.Uuid
+  updatedById   String      @db.Uuid
+
+  // Restrict: un usuario con contactos o auditoría no se puede borrar y dejar huérfanos.
+  createdBy User           @relation("ContactCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedBy User           @relation("ContactUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+  phones    ContactPhone[]
+  emails    ContactEmail[]
+  auditLogs AuditLog[]
+
+  @@index([deletedAt])
+  @@map("contacts")
+}
+
+model ContactPhone {
+  id        String  @id @default(uuid(7)) @db.Uuid
+  contactId String  @db.Uuid
+  number    String  @db.VarChar(16) // R5, E.164
+  label     String? @db.VarChar(30)
+
+  contact Contact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+
+  @@unique([contactId, number]) // R7 garantizado también por la BD
+  @@map("contact_phones")
+}
+
+model ContactEmail {
+  id        String  @id @default(uuid(7)) @db.Uuid
+  contactId String  @db.Uuid
+  email     String  @db.VarChar(254) // R6, en minúsculas
+  label     String? @db.VarChar(30)
+
+  contact Contact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+
+  @@unique([contactId, email]) // R7 garantizado también por la BD
+  @@map("contact_emails")
+}
+
+model AuditLog {
+  id        String      @id @default(uuid(7)) @db.Uuid
+  action    AuditAction // R12
+  userId    String      @db.Uuid
+  contactId String      @db.Uuid
+  at        DateTime    @default(now())
+  diff      Json // campos cambiados: { campo: { antes, despues } }
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Restrict)
+  contact Contact @relation(fields: [contactId], references: [id], onDelete: Restrict)
+
+  @@index([contactId, at])
+  @@map("audit_logs")
+}

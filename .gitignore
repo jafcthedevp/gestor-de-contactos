@@ -38,6 +38,9 @@ yarn-error.log*
 # fotos subidas por usuarios (datos personales, nunca al repo)
 /storage/
 
+# cliente de Prisma: se genera desde prisma/schema.prisma (npm install → postinstall)
+/src/generated/
+
 # vercel
 .vercel
 
