@@ -1,6 +1,6 @@
 # Especificación — Gestor de contactos
 
-> Documento fuente de verdad del proyecto. El agente de IA implementa **lo que dice aquí**;
+> Documento fuente del proyecto. El agente de debe de implementar **lo que dice aquí**;  
 > si algo no está definido, se pregunta y se actualiza este archivo antes de escribir código.
 
 ## 1. Problema
@@ -18,6 +18,7 @@ Una pequeña empresa guarda clientes y proveedores en hojas de cálculo:
 **Incluido**: CRUD de contactos, búsqueda, login persistente, logout, alta de usuarios por script.
 
 **Fuera de alcance (y por qué)**:
+
 - Registro público de usuarios: la empresa decide quién entra; un registro abierto rompe el punto 3 del problema.
 - Roles/permisos finos: con pocos usuarios internos, todos los usuarios autenticados pueden gestionar contactos. Queda en "mejoras".
 - Recuperación de contraseña por correo: requiere servidor SMTP; se resetea por script.
@@ -27,14 +28,15 @@ Una pequeña empresa guarda clientes y proveedores en hojas de cálculo:
 ```
 User (id, email UNIQUE, passwordHash, name, createdAt)
 Session (id, tokenHash UNIQUE, userId → User, expiresAt, createdAt)
-Contact (id, type[CLIENTE|PROVEEDOR], firstNames, lastNames, dni, photoKey,
-         createdAt, updatedAt, deletedAt NULL, createdById → User, updatedById → User)
+Contact (id, type[CLIENTE|PROVEEDOR], firstNames, lastNames, dni, photoKey NULL,
+         landlinePhone NULL (E.164, R14), createdAt, updatedAt, deletedAt NULL, createdById → User, updatedById → User)
 ContactPhone (id, contactId → Contact, number E.164, label?)
 ContactEmail (id, contactId → Contact, email, label?)
 AuditLog (id, userId → User, action, contactId, at, diff JSON)
 ```
 
-- Teléfonos y correos en tablas hijas (1:N) porque un contacto tiene "uno o más".
+- Móviles y correos en tablas hijas (1:N) porque un contacto tiene "uno o más".
+- El fijo es una columna de `Contact` porque es 0 o 1: la BD garantiza el máximo sin lógica extra.
 - `dni` único **solo entre contactos no eliminados** (índice único parcial `WHERE deletedAt IS NULL`).
 
 ## 4. Reglas de negocio
@@ -42,52 +44,59 @@ AuditLog (id, userId → User, action, contactId, at, diff JSON)
 Todas se validan **en el servidor** con un único esquema (zod) compartido; el formulario
 reutiliza el mismo esquema solo para dar feedback rápido.
 
-| #   | Regla | Motivo |
-| --- | ----- | ------ |
-| R1  | Nombres y apellidos obligatorios, 2–80 caracteres cada uno, solo letras (incl. tildes y ñ), espacios, apóstrofo y guion. Se recortan y colapsan espacios. | Evita basura y duplicados por espacios. |
-| R2  | DNI: exactamente 8 dígitos numéricos. | Formato del DNI peruano (RENIEC). |
-| R3  | No pueden existir dos contactos activos con el mismo DNI. Se garantiza con índice único en BD; el servidor traduce el error a un mensaje claro. | Es el dolor principal: duplicados. Validar solo en la app tiene condición de carrera. |
-| R4  | Al menos 1 y máximo 5 teléfonos. | El enunciado exige "uno o más"; el tope evita abuso. |
-| R5  | Teléfono válido en Perú. Se aceptan espacios, guiones y prefijo `+51`/`51`, y se normaliza a E.164 (`+51…`). Válidos: **móvil** 9 dígitos que empieza en 9; **fijo Lima** `01` + 7 dígitos; **fijo provincias** código de área de 2 dígitos (41–84) + 6 dígitos. | Plan de numeración del MTC/OSIPTEL. Normalizar permite detectar repetidos. |
-| R6  | Al menos 1 y máximo 5 correos, formato válido, guardados en minúsculas. | "Uno o más"; minúsculas evita duplicados por mayúsculas. |
-| R7  | Dentro de un mismo contacto no se repiten teléfonos ni correos (comparando normalizados). | Datos limpios. |
-| R8  | Un contacto **no** puede quedar sin medio de contacto: R4 y R6 lo garantizan. | Responde a la pregunta del enunciado. |
-| R9  | Foto: JPEG, PNG o WebP, máximo 2 MB, máx. 4000×4000 px. El tipo se verifica por los *magic bytes*, no por la extensión ni el `Content-Type` del navegador. Se re-codifica a WebP 512×512 (elimina EXIF/GPS). | Seguridad (archivos disfrazados) y privacidad (metadatos). |
-| R10 | La foto es obligatoria al crear; al editar se puede reemplazar pero no quitar. | El enunciado la pide como dato mínimo. **(Decisión a confirmar)** |
-| R11 | Eliminar es lógico (`deletedAt`). Un contacto eliminado no aparece en listados ni búsquedas y libera su DNI. | "Se pierden datos": se puede auditar/recuperar. |
-| R12 | Cada creación, edición y eliminación queda en `AuditLog` con usuario y fecha. | Trazabilidad. |
-| R13 | Tipo de contacto obligatorio: Cliente o Proveedor. | El caso habla de ambos. |
+| #   | Regla                                                                                                                                                                                                                                                                                                                                                                 | Motivo                                                                                |
+| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| R1  | Nombres y apellidos obligatorios, 2–80 caracteres cada uno, solo letras (incl. tildes y ñ), espacios, apóstrofo y guion. Se recortan y colapsan espacios.                                                                                                                                                                                                             | Evita basura y duplicados por espacios.                                               |
+| R2  | DNI: exactamente 8 dígitos numéricos.                                                                                                                                                                                                                                                                                                                                 | Formato del DNI peruano (RENIEC).                                                     |
+| R3  | No pueden existir dos contactos activos con el mismo DNI. Se garantiza con índice único en BD; el servidor traduce el error a un mensaje claro.                                                                                                                                                                                                                       | Es el dolor principal: duplicados. Validar solo en la app tiene condición de carrera. |
+| R4  | Al menos 1 y máximo 5 teléfonos móviles (R5). El fijo (R14) es aparte y no cuenta para este mínimo.                                                                                                                                                                                                                                                                                                                                      | El enunciado exige "uno o más"; el tope evita abuso.                                  |
+| R5  | Teléfono móvil = **prefijo de país** + **número**, en dos campos. El prefijo se elige en un desplegable (hoy solo `+51` Perú) y es la única fuente del código de país: el número **nunca** se re-interpreta para buscar un prefijo. El servidor solo comprueba que el prefijo esté en la lista permitida (`enum`). El usuario escribe solo el número: se eliminan espacios y guiones; si trae `+`, se rechaza ("el prefijo va en el selector"). Válido para `+51`: 9 dígitos que empiezan en 9. Se guarda en E.164 (`+51` + número). | Plan de numeración del MTC/OSIPTEL. El desplegable evita que el usuario escriba el prefijo y elimina la ambigüedad de "¿esto ya trae el 51?". E.164 permite detectar repetidos (R7). |
+| R6  | Al menos 1 y máximo 5 correos, formato válido, guardados en minúsculas.                                                                                                                                                                                                                                                                                               | "Uno o más"; minúsculas evita duplicados por mayúsculas.                              |
+| R7  | Dentro de un mismo contacto no se repiten teléfonos ni correos (comparando normalizados).                                                                                                                                                                                                                                                                             | Datos limpios.                                                                        |
+| R8  | Un contacto **no** puede quedar sin medio de contacto: R4 y R6 lo garantizan.                                                                                                                                                                                                                                                                                         | Responde a la pregunta del enunciado.                                                 |
+| R9  | Foto: JPEG, PNG o WebP, máximo 2 MB, máx. 4000×4000 px. El tipo se verifica por los *magic bytes*, no por la extensión ni el `Content-Type` del navegador. Se re-codifica a WebP 512×512 (elimina EXIF/GPS).                                                                                                                                                          | Seguridad (archivos disfrazados) y privacidad (metadatos).                            |
+| R10 | La foto es **opcional**. Si no hay foto, se muestra un avatar generado con la inicial del primer nombre (no se guarda archivo). Al editar se puede subir, reemplazar o quitar. | Muchos proveedores/clientes no tienen foto disponible; bloquear el alta por eso empujaría a la gente de vuelta a la hoja de cálculo. El modelo sí soporta foto, como pide el enunciado. |
+| R11 | Eliminar es lógico (`deletedAt`). Un contacto eliminado no aparece en listados ni búsquedas y libera su DNI.                                                                                                                                                                                                                                                          | "Se pierden datos": se puede auditar/recuperar.                                       |
+| R12 | Cada creación, edición y eliminación queda en `AuditLog` con usuario y fecha.                                                                                                                                                                                                                                                                                         | Trazabilidad.                                                                         |
+| R13 | Tipo de contacto obligatorio: Cliente o Proveedor.                                                                                                                                                                                                                                                                                                                    | El caso habla de ambos.                                                               |
+| R14 | Teléfono fijo: campo **opcional**, uno por contacto, solo Perú (sin desplegable). Se escribe como se marca dentro del país: **Lima** `01` + 7 dígitos; **provincias** `0` + código de área de 2 dígitos (41–84) + 6 dígitos. El `0` inicial es opcional; se eliminan espacios y guiones. Se guarda en E.164 sin el `0` (`01 1234567` → `+5111234567`). | Muchos proveedores tienen central fija. Separarlo del móvil deja una regla simple por campo. |
 
 ## 5. Búsqueda
 
 Un solo cuadro de texto que busca (sin distinguir mayúsculas ni tildes) en nombres, apellidos,
-DNI, teléfono y correo. Filtro opcional por tipo. Paginado de 20 en 20, en el servidor.
+DNI, teléfono (móvil o fijo) y correo. Filtro opcional por tipo. Paginado de 20 en 20, en el servidor.
 
 ## 6. Autenticación y sesión persistente
 
 - Sin registro público. Usuarios se crean con `npm run user:create` (y el seed crea uno de prueba).
 - Contraseñas con **argon2id**. Mínimo 10 caracteres.
 - Sesión en BD: al iniciar sesión se genera un token aleatorio de 32 bytes; en la cookie va el
-  token y en la BD **solo su hash SHA-256** (si se filtra la BD, no se pueden secuestrar sesiones).
+token y en la BD **solo su hash SHA-256** (si se filtra la BD, no se pueden secuestrar sesiones).
 - Cookie `HttpOnly`, `Secure` (en producción), `SameSite=Lax`, `Path=/`, con `Max-Age` de 30 días
-  → sobrevive a recargas y a cerrar el navegador. Expiración deslizante: si quedan < 15 días, se renueva.
+→ sobrevive a recargas y a cerrar el navegador. Expiración deslizante: si quedan < 15 días, se renueva.
 - Logout borra la fila de la sesión y la cookie.
 - Todas las rutas excepto `/login` exigen sesión válida, verificada en el servidor (no solo en un middleware).
 
 ## 7. Seguridad (lista de amenazas)
 
-| Amenaza | Mitigación |
-| ------- | ---------- |
-| Robo de contraseñas | argon2id; mensaje de error genérico ("credenciales inválidas"). |
-| Fuerza bruta | Límite de intentos fallidos por email+IP en ventana de 15 min. |
-| Acceso sin login | Verificación de sesión en cada página y en cada acción del servidor. |
-| CSRF | `SameSite=Lax` + chequeo de `Origin` que hace Next.js en Server Actions. |
-| XSS | React escapa por defecto; prohibido `dangerouslySetInnerHTML`; cabeceras de seguridad (CSP). |
-| Inyección SQL | Prisma con consultas parametrizadas; nada de SQL concatenado. |
-| Archivo malicioso subido | Magic bytes, límite de tamaño, re-codificación con `sharp`, nombre aleatorio (UUID), guardado **fuera de `public/`** y servido por una ruta que exige sesión. |
-| Exposición de datos personales | Fotos privadas; DNI enmascarado en el listado (`****5678`); `.env` fuera del repo. |
-| Secretos en el repo | `.env` en `.gitignore`; `.env.example` sin valores reales. |
+| Amenaza                        | Mitigación                                                                                                                                                    |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Robo de contraseñas            | argon2id; mensaje de error genérico ("credenciales inválidas").                                                                                               |
+| Fuerza bruta                   | Límite de intentos fallidos por email+IP en ventana de 15 min.                                                                                                |
+| Acceso sin login               | Verificación de sesión en cada página y en cada acción del servidor.                                                                                          |
+| CSRF                           | `SameSite=Lax` + chequeo de `Origin` que hace Next.js en Server Actions.                                                                                      |
+| XSS                            | React escapa por defecto; prohibido `dangerouslySetInnerHTML`; cabeceras de seguridad (CSP).                                                                  |
+| Inyección SQL                  | Prisma con consultas parametrizadas; nada de SQL concatenado.                                                                                                 |
+| Archivo malicioso subido       | Magic bytes, límite de tamaño, re-codificación con `sharp`, nombre aleatorio (UUID), guardado **fuera de** `public/` y servido por una ruta que exige sesión. |
+| Exposición de datos personales | Fotos privadas; DNI enmascarado en el listado (`****5678`); `.env` fuera del repo.                                                                            |
+| Secretos en el repo            | `.env` en `.gitignore`; `.env.example` sin valores reales; escaneo de secretos (gitleaks) en CI.                                                              |
+| Uso excesivo del servidor      | Límite de peticiones por usuario autenticado en acciones que escriben (crear/editar/eliminar/subir foto). Al superarlo: error "demasiadas solicitudes" y no se procesa. Valores en variables de entorno, no en el código. |
 
-## 8. Decisiones abiertas
+## 8. Decisiones
 
-- [ ] R10: ¿foto obligatoria u opcional con avatar de iniciales?
+- [x] R10: foto opcional; sin foto se muestra avatar con la inicial del primer nombre.
+- [x] R5: el prefijo del móvil viene de un desplegable y se confía en él (solo se valida que esté en la lista); el usuario escribe solo el número.
+- [x] R14: el fijo es un campo aparte, opcional y único.
+- [ ] R5: ¿se agregan más países al desplegable? Cada país nuevo necesita sus reglas de número en esta spec.
+- [x] Rate limit por usuario en escrituras (sección 7).
+- [ ] Valores del rate limit. Propuesta: login 5 intentos fallidos / 15 min por email+IP; escrituras 30 / min por usuario.
