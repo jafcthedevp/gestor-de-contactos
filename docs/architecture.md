@@ -62,6 +62,9 @@ src/
 │   │   ├── service.ts
 │   │   ├── schema.ts
 │   │   └── components/
+│   ├── users/                  # alta de usuarios (la usan el script y el seed)
+│   │   ├── schema.ts · service.ts · repository.ts · dto.ts
+│   │   └── *.test.ts
 │   └── contacts/
 │       ├── actions.ts          # create / update / delete
 │       ├── queries.ts          # lecturas para Server Components (list, getById)
@@ -82,6 +85,7 @@ src/
 │   └── logger.ts
 ├── lib/                        # puro: sin BD, sin Next, 100 % testeable
 │   ├── result.ts               # Result<T, E>
+│   ├── user-fields.ts          # correo, contraseña y nombre de usuario (spec §6)
 │   ├── errors.ts               # códigos de error de dominio
 │   ├── peru-phone.ts           # R5
 │   ├── dni.ts                  # R2, enmascarado
@@ -137,7 +141,7 @@ Nunca se "traga" un error (`catch {}` vacío) ni se reemplaza por un valor inven
 | `secrets` | gitleaks (binario con versión y checksum fijados) sobre **todo** el historial en cada push | ✅ activo |
 | `audit` | `npm audit --omit=dev --audit-level=high` | ✅ activo |
 | `migrations` | Postgres 17 de servicio: `prisma migrate deploy` desde cero + `migrate diff --exit-code` (falla si `schema.prisma` cambió sin migración) | ✅ activo |
-| `test` | Vitest: reglas puras (`lib/`, `schema.ts`) | ⏳ se agrega con el primer test |
+| `test` | Vitest: reglas puras (`lib/`, `schema.ts`), hash de contraseñas y servicios con el repositorio simulado | ✅ activo |
 | `integration` | Vitest contra el Postgres de servicio: índice único de DNI, repositorios | ⏳ se agrega con los repositorios |
 | `e2e` | Playwright: login, sesión persistente tras recargar, CRUD, acceso sin sesión bloqueado | ⏳ al final |
 

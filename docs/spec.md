@@ -88,7 +88,9 @@ La normalización del texto es una función pura con sus pruebas, la misma que c
 ## 6. Autenticación y sesión persistente
 
 - Sin registro público. Usuarios se crean con `npm run user:create` (y el seed crea uno de prueba).
-- Contraseñas con **argon2id**. Mínimo 10 caracteres.
+- Contraseñas con **argon2id**. Mínimo 10 y máximo 128 caracteres; no se recortan (los espacios cuentan).
+  El máximo evita que alguien envíe megabytes para que el servidor los hashee.
+- Correo del usuario: único, en minúsculas. Nombre visible: 2–100 caracteres.
 - Sesión en BD: al iniciar sesión se genera un token aleatorio de 32 bytes; en la cookie va el
 token y en la BD **solo su hash SHA-256** (si se filtra la BD, no se pueden secuestrar sesiones).
 - Cookie `HttpOnly`, `Secure` (en producción), `SameSite=Lax`, `Path=/`, con `Max-Age` de 30 días
