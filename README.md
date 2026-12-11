@@ -23,7 +23,7 @@ hojas de cálculo: sin datos perdidos, sin contactos duplicados y solo para usua
 - [x] Esqueleto Next.js 16 + TypeScript estricto + reglas de ESLint
 - [x] CI en GitHub Actions (lint, tipos, build, secretos, dependencias, CodeQL)
 - [x] Base de datos: PostgreSQL 17 en Docker + Prisma 7 + migración inicial (con índice parcial de DNI)
-- [ ] ⏳ Usuarios: script de creación y usuario de prueba
+- [x] Usuarios: contraseñas con argon2id, script de creación y usuario de prueba (+ Vitest en CI)
 - [ ] ⏳ Login con sesión persistente y logout
 - [ ] ⏳ Validaciones (zod) con pruebas unitarias
 - [ ] ⏳ CRUD de contactos con foto
@@ -46,8 +46,9 @@ hojas de cálculo: sin datos perdidos, sin contactos duplicados y solo para usua
 git clone https://github.com/jafcthedevp/gestor-de-contactos.git
 cd gestor-de-contactos
 
-# 1. Variables de entorno: copia el ejemplo y cambia la contraseña
-#    (en POSTGRES_PASSWORD y dentro de DATABASE_URL). .env nunca se sube al repo.
+# 1. Variables de entorno: copia el ejemplo y cambia las contraseñas
+#    (POSTGRES_PASSWORD, la misma dentro de DATABASE_URL, y SEED_USER_PASSWORD).
+#    .env nunca se sube al repo.
 cp .env.example .env
 
 # 2. Base de datos (PostgreSQL 17 en Docker, solo accesible desde localhost)
@@ -59,11 +60,27 @@ npm ci
 # 4. Crear las tablas
 npm run db:deploy
 
-# 5. Levantar la app
+# 5. Crear el usuario de prueba (correo y contraseña: SEED_USER_* de tu .env)
+npm run db:seed
+
+# 6. Levantar la app
 npm run dev            # http://localhost:3000
 ```
 
-⏳ **Usuario de prueba** (`npm run db:seed`): se agrega en la etapa de usuarios.
+### Usuarios
+
+No hay registro público (spec §2): los usuarios se crean por consola.
+
+```bash
+npm run user:create -- --email ana@empresa.pe --name "Ana Pérez"
+```
+
+La contraseña se pide por teclado sin mostrarla, dos veces (mínimo 10 caracteres). Nunca se pasa
+como argumento, porque quedaría en el historial del shell; en automatizaciones se envía por la
+entrada estándar: `echo "$CLAVE" | npm run user:create -- --email … --name …`.
+
+`npm run db:seed` crea el usuario de prueba con los datos de `SEED_USER_*`. Es idempotente (si ya
+existe no lo toca) y se niega a correr con `NODE_ENV=production`.
 
 ### Comandos de base de datos
 
@@ -80,7 +97,8 @@ npm run dev            # http://localhost:3000
 | --- | --- |
 | `npm run lint` | ESLint sin advertencias permitidas |
 | `npm run typecheck` | Genera tipos de rutas de Next y ejecuta `tsc --noEmit` |
-| `npm run check` | Los dos anteriores (lo mismo que exige el CI) |
+| `npm test` | Pruebas unitarias (Vitest) |
+| `npm run check` | Los tres anteriores (lo mismo que exige el CI) |
 | `npm run build` | Build de producción |
 
 ---
@@ -213,6 +231,8 @@ antes del commit.
 | Generar el cliente de Prisma en `postinstall` | **Ajustado**: se comprobó que, sin `DATABASE_URL`, `npm ci` falla. En lugar de relajar la config, el CI define la URL de su BD efímera. |
 | `npm audit fix --force` ante un ReDoS en `effect` (GHSA-7589-6fvf-x4pw, alta), dependencia de la CLI de Prisma | **Descartado**: bajaba Prisma de 7.10.1 a 6.12.0 (cambio incompatible). Se analizó: `@prisma/config` fija `effect@3.20.0`; el parche es 3.22.1 (mismo major); el runtime (`@prisma/client`, `adapter-pg`) no importa `effect`. Se agregó `"overrides": { "effect": "3.22.6" }` en `package.json` y se verificó que `validate`, `generate`, `migrate deploy` sobre una BD vacía y `migrate diff` siguen funcionando. **Quitar el override** cuando Prisma publique una versión con `effect` ≥ 3.22.1. |
 | Escaneo de secretos con `gitleaks-action` en el CI | **Corregido tras fallar en el primer push**: la action escanea `primer_commit^..último` y el commit raíz no tiene padre, así que abortó sin escanear nada (0 bytes). Además, en pushes normales no revisa todo el historial. Se reemplazó por el binario de gitleaks con versión y checksum fijados, ejecutado sobre todo el historial. Se verificó en local: historial limpio, y un token falso en un repo temporal **sí** es detectado. |
+| Mostrar `error.message` cuando un script falla | **Ajustado**: los errores de consulta de Prisma pueden incluir los valores de la fila (correo, DNI). Los scripts muestran solo el código del error (`describeError`). Se probó con la BD apagada: `Error de base de datos (ECONNREFUSED)`. |
+| `vitest.config.ts` con sintaxis ESM | **Corregido**: Vite advertía que lo cargaba como CommonJS (el proyecto no es `"type": "module"`). Se renombró a `.mts` en vez de silenciar el aviso. |
 
 ### Cómo verifiqué lo que generó
 
@@ -231,10 +251,15 @@ antes del commit.
 - **Runtime, no solo compilación**: un script temporal comprobó que la app conecta, que con una
   `DATABASE_URL` inválida no arranca (y el error no muestra el valor) y que importar la BD
   desde un componente cliente falla por `server-only`.
-- **CI**: lint, tipos, build, escaneo de secretos, auditoría de dependencias y migraciones
+- **CI**: lint, tipos, pruebas unitarias, build, escaneo de secretos, auditoría de dependencias y migraciones
   aplicadas desde cero sobre un Postgres limpio, con verificación de que `schema.prisma` no
   cambió sin su migración. Los workflows se validan en local con `actionlint`.
-- ⏳ Pruebas unitarias por regla de negocio, pruebas de integración contra Postgres y e2e.
+- **Usuarios**: pruebas unitarias del formato de correo, límites de la contraseña (9/10 y
+  128/129 caracteres, sin recortar espacios), hash argon2id con sal distinta en cada llamada, y
+  que el servicio nunca pasa la contraseña en claro al repositorio. Los scripts se probaron a mano
+  en cada camino: alta, correo duplicado, datos inválidos, sin argumentos, sin contraseña, BD
+  apagada, seed repetido (no duplica) y seed con `NODE_ENV=production` (se niega).
+- ⏳ Pruebas de integración contra Postgres y e2e.
 
 ---
 
