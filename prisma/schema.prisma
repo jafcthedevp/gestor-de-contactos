@@ -32,12 +32,29 @@ model User {
   passwordHash String // argon2id (incluye sal y parámetros)
   createdAt    DateTime @default(now())
 
+  phones          UserPhone[]
   sessions        Session[]
   createdContacts Contact[]  @relation("ContactCreatedBy")
   updatedContacts Contact[]  @relation("ContactUpdatedBy")
   auditLogs       AuditLog[]
 
   @@map("users")
+}
+
+/// R16: de 0 a 2 móviles por usuario. Tabla hija (no dos columnas) para que el índice único de
+/// `number` impida que dos usuarios compartan móvil. El máximo de 2 lo garantiza la BD (CHECK de
+/// `position` en la migración + único `(userId, position)`); el mínimo, el servidor.
+model UserPhone {
+  id       String @id @default(uuid(7)) @db.Uuid
+  userId   String @db.Uuid
+  number   String @unique @db.VarChar(16) // R5/R16, E.164; único entre TODOS los usuarios
+  // 0 = principal, 1 = respaldo (CHECK en la migración).
+  position Int    @db.SmallInt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, position])
+  @@map("user_phones")
 }
 
 model Session {
