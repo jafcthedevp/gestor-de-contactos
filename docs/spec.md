@@ -31,12 +31,15 @@ User (id, email UNIQUE, mobilePhone NULL UNIQUE (E.164, R16), passwordHash, name
 Session (id, tokenHash UNIQUE, userId → User, expiresAt, createdAt)
 Contact (id, type[CLIENTE|PROVEEDOR], firstNames, lastNames, searchName, dni, photoKey NULL,
          landlinePhone NULL (E.164, R14), createdAt, updatedAt, deletedAt NULL, createdById → User, updatedById → User)
-ContactPhone (id, contactId → Contact, number E.164, label?)
-ContactEmail (id, contactId → Contact, email, label?)
+ContactPhone (id, contactId → Contact, number E.164, position, label?)
+ContactEmail (id, contactId → Contact, email, position, label?)
 AuditLog (id, userId → User, action, contactId, at, diff JSON)
 ```
 
-- Móviles y correos en tablas hijas (1:N) porque un contacto tiene "uno o más".
+- Móviles y correos en tablas hijas (1:N) porque un contacto tiene "uno o más". `position` guarda el
+  orden en que se escribieron (0 = el principal, el que muestra el listado); el id no sirve para
+  ordenar porque dos filas creadas en el mismo milisegundo no tienen orden garantizado.
+- `label` existe en el modelo pero esta entrega no lo usa (queda en NULL).
 - El fijo es una columna de `Contact` porque es 0 o 1: la BD garantiza el máximo sin lógica extra.
 - `dni` único **solo entre contactos no eliminados** (índice único parcial `WHERE deletedAt IS NULL`).
 - `searchName` es un dato **derivado**, no lo escribe el usuario: `firstNames + " " + lastNames`
@@ -50,7 +53,7 @@ reutiliza el mismo esquema solo para dar feedback rápido.
 
 | #   | Regla                                                                                                                                                                                                                                                                                                                                                                 | Motivo                                                                                |
 | --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| R1  | Nombres y apellidos obligatorios, 2–80 caracteres cada uno, solo letras (incl. tildes y ñ), espacios, apóstrofo y guion. Se recortan y colapsan espacios.                                                                                                                                                                                                             | Evita basura y duplicados por espacios.                                               |
+| R1  | Nombres y apellidos obligatorios, 2–80 caracteres cada uno, solo letras (incl. tildes y ñ), espacios, apóstrofo y guion. "Letra" = alfabeto latino con cualquier tilde o diéresis (á, ñ, ü, ç…), para admitir apellidos extranjeros comunes; quedan fuera dígitos, símbolos y otros alfabetos. Debe empezar y terminar con letra y no lleva dos separadores seguidos (`--`, `''`, `-'`, `Ana - María`): cada guion o apóstrofo va entre letras. Antes de validar se normaliza a Unicode NFC (una `é` pegada como `e` + tilde combinante cuenta como una letra), se recortan y colapsan espacios, y el apóstrofo tipográfico `’` se guarda como `'`. | Evita basura y duplicados por espacios. |
 | R2  | DNI: exactamente 8 dígitos numéricos.                                                                                                                                                                                                                                                                                                                                 | Formato del DNI peruano (RENIEC).                                                     |
 | R3  | No pueden existir dos contactos activos con el mismo DNI. Se garantiza con índice único en BD; el servidor traduce el error a un mensaje claro.                                                                                                                                                                                                                       | Es el dolor principal: duplicados. Validar solo en la app tiene condición de carrera. |
 | R4  | Al menos 1 y máximo 5 teléfonos móviles (R5). El fijo (R14) es aparte y no cuenta para este mínimo.                                                                                                                                                                                                                                                                                                                                      | El enunciado exige "uno o más"; el tope evita abuso.                                  |
@@ -70,8 +73,9 @@ reutiliza el mismo esquema solo para dar feedback rápido.
 ## 5. Búsqueda
 
 Un solo cuadro de texto que busca (sin distinguir mayúsculas ni tildes) en nombres, apellidos,
-DNI, teléfono (móvil o fijo) y correo. Filtro opcional por tipo. Paginado de 20 en 20, en el servidor.
-Solo contactos activos (R11).
+DNI, teléfono (móvil o fijo) y correo. Filtro opcional por tipo. Paginado de 20 en 20, en el servidor,
+ordenado por apellidos y nombres. Solo contactos activos (R11). Máximo 100 caracteres de búsqueda.
+`%` y `_` se buscan como texto (no son comodines).
 
 El texto se limpia una vez (recortar y colapsar espacios) y se compara así; un contacto aparece si
 coincide **cualquiera** de las filas:
