@@ -83,6 +83,7 @@ herramienta nueva (tests, Prisma, Playwright), agrega su job en el mismo commit.
 ```bash
 docker compose up -d       # PostgreSQL
 npm run dev                # desarrollo
-npm test                   # pruebas
+npm test                   # pruebas unitarias
+npm run test:integration   # pruebas contra Postgres (BD levantada y migrada)
 npx prisma migrate dev     # migraciones
 ```

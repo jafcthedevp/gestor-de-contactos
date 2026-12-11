@@ -1,5 +1,8 @@
 import { fileURLToPath } from "node:url";
+import { loadEnv } from "vite";
 import { defineConfig } from "vitest/config";
+
+const INTEGRATION_TESTS = "src/**/*.int.test.ts";
 
 export default defineConfig({
   resolve: {
@@ -12,6 +15,26 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    include: ["src/**/*.test.ts"],
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "unit",
+          include: ["src/**/*.test.ts"],
+          exclude: [INTEGRATION_TESTS],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "integration",
+          include: [INTEGRATION_TESTS],
+          // Variables de .env (en local) o del entorno (en CI). Necesitan una BD con las migraciones.
+          env: loadEnv("", process.cwd(), ""),
+          // Las pruebas comparten la BD: un archivo a la vez.
+          fileParallelism: false,
+        },
+      },
+    ],
   },
 });

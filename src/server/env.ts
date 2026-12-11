@@ -8,10 +8,26 @@ import { z } from "zod";
  *
  * Toda variable nueva se agrega aquí y en `.env.example`.
  */
-const envSchema = z.object({
-  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
-  DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/, error: "Debe ser una URL postgresql://" }),
-});
+/** Entero positivo leído de una variable de entorno (que siempre llega como texto). */
+const positiveInt = z.coerce.number().int().positive();
+
+const envSchema = z
+  .object({
+    NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+    DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/, error: "Debe ser una URL postgresql://" }),
+
+    // Spec §6: sesión persistente con expiración deslizante.
+    SESSION_TTL_DAYS: positiveInt,
+    SESSION_RENEW_THRESHOLD_DAYS: positiveInt,
+
+    // Spec §7: fuerza bruta en el login (por email + IP).
+    LOGIN_MAX_FAILED_ATTEMPTS: positiveInt,
+    LOGIN_LOCKOUT_MINUTES: positiveInt,
+  })
+  .refine((env) => env.SESSION_RENEW_THRESHOLD_DAYS < env.SESSION_TTL_DAYS, {
+    error: "SESSION_RENEW_THRESHOLD_DAYS debe ser menor que SESSION_TTL_DAYS",
+    path: ["SESSION_RENEW_THRESHOLD_DAYS"],
+  });
 
 export type Env = z.infer<typeof envSchema>;
 

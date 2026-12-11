@@ -20,6 +20,12 @@ env:
   # No es una credencial real. Los demás jobs la necesitan porque `npm ci` ejecuta
   # `prisma generate`, y prisma.config.ts exige la variable aunque no se conecte.
   DATABASE_URL: postgresql://ci:ci@localhost:5432/ci?schema=public
+  # Mismos valores que .env.example (spec §6 y §7). env.ts exige todas las variables, también
+  # en el build, porque Next evalúa los módulos del servidor al prerenderizar.
+  SESSION_TTL_DAYS: "30"
+  SESSION_RENEW_THRESHOLD_DAYS: "15"
+  LOGIN_MAX_FAILED_ATTEMPTS: "10"
+  LOGIN_LOCKOUT_MINUTES: "15"
 
 jobs:
   quality:
@@ -83,6 +89,35 @@ jobs:
       # Falla (exit 2) si schema.prisma tiene cambios que ninguna migración refleja.
       - name: El esquema coincide con las migraciones
         run: npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
+
+  integration:
+    name: Pruebas de integración (Vitest + Postgres)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17-alpine # misma versión que docker-compose.yml
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d ci"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run db:deploy
+      # Sesiones (crear, renovar, vencer, logout), índice único de usuarios, CHECK de la BD.
+      - run: npm run test:integration
 
   secrets:
     name: Escaneo de secretos (gitleaks)

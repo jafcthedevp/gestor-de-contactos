@@ -12,9 +12,10 @@
     "postinstall": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
-    "test": "vitest run",
+    "test": "vitest run --project unit",
     "user:create": "tsx --conditions=react-server --env-file-if-exists=.env scripts/create-user.ts",
-    "db:seed": "prisma db seed"
+    "db:seed": "prisma db seed",
+    "test:integration": "vitest run --project integration"
   },
   "engines": {
     "node": ">=24"
