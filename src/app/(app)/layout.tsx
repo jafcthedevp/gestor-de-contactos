@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Suspense } from "react";
+import { ACCOUNT_PATH } from "@/features/account/paths";
 import { LogoutButton } from "@/features/auth/components/logout-button";
 import { CONTACTS_PATH } from "@/features/contacts/paths";
 import { requireUser } from "@/server/session";
@@ -10,6 +11,9 @@ async function SessionBar() {
   return (
     <div className="flex items-center gap-4">
       <span className="text-sm text-zinc-600 dark:text-zinc-400">{user.name}</span>
+      <Link href={ACCOUNT_PATH} className="text-sm font-medium underline-offset-4 hover:underline">
+        Mi cuenta
+      </Link>
       <LogoutButton />
     </div>
   );

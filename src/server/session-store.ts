@@ -15,6 +15,8 @@ export type SessionUser = {
 };
 
 export type ValidatedSession = {
+  /** Id de la fila (no el token): permite cerrar las DEMÁS sesiones del usuario (R16). */
+  readonly sessionId: string;
   readonly user: SessionUser;
   readonly expiresAt: Date;
 };
@@ -66,10 +68,10 @@ export async function validateSessionToken(
         where: { id: session.id },
         data: { expiresAt },
       });
-      return count === 1 ? { user: session.user, expiresAt } : null;
+      return count === 1 ? { sessionId: session.id, user: session.user, expiresAt } : null;
     }
     case "valid":
-      return { user: session.user, expiresAt: session.expiresAt };
+      return { sessionId: session.id, user: session.user, expiresAt: session.expiresAt };
   }
 }
 

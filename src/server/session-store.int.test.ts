@@ -45,6 +45,9 @@ describe("session-store (spec §6) contra Postgres", () => {
     const session = await validateSessionToken(token, NOW, POLICY);
     expect(session?.user.id).toBe(userId);
     expect(Object.keys(session?.user ?? {}).sort()).toEqual(["email", "id", "name"]);
+    // R16: el id de la fila, para cerrar las DEMÁS sesiones al cambiar el correo.
+    const row = await db.session.findUnique({ where: { tokenHash: hashSessionToken(token) }, select: { id: true } });
+    expect(session?.sessionId).toBe(row?.id);
     await deleteSessionByToken(token);
   });
 

@@ -6,7 +6,7 @@ import { Avatar } from "@/components/ui/avatar";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { FieldErrorText, FormAlert } from "@/components/ui/form-alert";
 import { TextField } from "@/components/ui/text-field";
-import { MOBILE_PREFIXES } from "@/lib/peru-phone";
+import { MOBILE_PREFIXES, MOBILE_PREFIX_LABELS } from "@/lib/peru-phone";
 import { PHOTO_ACCEPT_ATTRIBUTE, PHOTO_HELP_TEXT, PHOTO_MAX_BYTES, PHOTO_TOO_LARGE_MESSAGE } from "@/lib/photo";
 import type { FieldErrors } from "@/lib/result";
 import type { ContactFormState } from "../actions";
@@ -28,8 +28,6 @@ const INITIAL_STATE: ContactFormState = { submission: 0 };
 
 /** Marca un control con error que no admite `aria-invalid` (radio) para poder darle el foco. */
 const FIRST_ERROR_FOCUS_ATTRIBUTE = "data-invalid";
-
-const PREFIX_LABELS: Readonly<Record<(typeof MOBILE_PREFIXES)[number], string>> = { "+51": "Perú +51" };
 
 /**
  * Formulario de alta y edición. Es un `<form>` con Server Action: sin JavaScript también envía
@@ -397,7 +395,7 @@ function PhoneRow({
         >
           {MOBILE_PREFIXES.map((prefix) => (
             <option key={prefix} value={prefix}>
-              {PREFIX_LABELS[prefix]}
+              {MOBILE_PREFIX_LABELS[prefix]}
             </option>
           ))}
         </select>

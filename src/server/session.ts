@@ -40,13 +40,23 @@ export async function startSession(userId: string): Promise<void> {
  * repetir la consulta dentro de un mismo render; en Server Actions cada llamada consulta.
  */
 export const getCurrentUser = cache(async (): Promise<SessionUser | null> => {
+  return (await getCurrentSession())?.user ?? null;
+});
+
+/** Sesión actual (id de la fila + usuario), verificada contra la BD. Mismo `cache` que arriba. */
+export type CurrentSession = {
+  readonly sessionId: string;
+  readonly user: SessionUser;
+};
+
+const getCurrentSession = cache(async (): Promise<CurrentSession | null> => {
   const token = await readSessionToken();
   if (token === null) return null;
   // Con Partial Prefetching, cookies() puede resolverse en un pre-render; `io()` hace que la
   // lectura de la hora (y la validación) ocurra siempre en la petición real, nunca en un prefetch.
   await io();
   const session = await validateSessionToken(token, new Date(), sessionPolicy);
-  return session?.user ?? null;
+  return session === null ? null : { sessionId: session.sessionId, user: session.user };
 });
 
 /**
@@ -54,9 +64,17 @@ export const getCurrentUser = cache(async (): Promise<SessionUser | null> => {
  * consulta de datos protegida empieza con esto. Sin sesión válida → /login.
  */
 export async function requireUser(): Promise<SessionUser> {
-  const user = await getCurrentUser();
-  if (user === null) redirect(LOGIN_PATH);
-  return user;
+  return (await requireSession()).user;
+}
+
+/**
+ * Igual que `requireUser`, pero también devuelve el id de la sesión actual: lo necesita el cambio
+ * de correo (R16) para cerrar las DEMÁS sesiones y conservar esta.
+ */
+export async function requireSession(): Promise<CurrentSession> {
+  const session = await getCurrentSession();
+  if (session === null) redirect(LOGIN_PATH);
+  return session;
 }
 
 /** Cierra la sesión: borra la fila de la BD y la cookie. Solo en Server Action / Route Handler. */

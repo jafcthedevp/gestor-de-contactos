@@ -7,6 +7,9 @@ import { stripDigitSeparators } from "./text";
 export const MOBILE_PREFIXES = ["+51"] as const;
 export type MobilePrefix = (typeof MOBILE_PREFIXES)[number];
 
+/** R5: texto de cada opción del desplegable (contactos y "Mi cuenta"). */
+export const MOBILE_PREFIX_LABELS: Readonly<Record<MobilePrefix, string>> = { "+51": "Perú +51" };
+
 type MobileNumberRule = { readonly pattern: RegExp; readonly message: string };
 
 /** R5: formato del número (sin prefijo) para cada país. Perú: 9 dígitos que empiezan en 9 (MTC/OSIPTEL). */
