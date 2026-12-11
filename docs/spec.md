@@ -15,7 +15,8 @@ Una pequeña empresa guarda clientes y proveedores en hojas de cálculo:
 
 ## 2. Alcance
 
-**Incluido**: CRUD de contactos, búsqueda, login persistente, logout, alta de usuarios por script.
+**Incluido**: CRUD de contactos, búsqueda, login persistente, logout, alta de usuarios por script,
+pantalla "Mi cuenta" para cambiar el propio correo y móvil (R16).
 
 **Fuera de alcance (y por qué)**:
 
@@ -26,7 +27,7 @@ Una pequeña empresa guarda clientes y proveedores en hojas de cálculo:
 ## 3. Modelo de datos
 
 ```
-User (id, email UNIQUE, passwordHash, name, createdAt)
+User (id, email UNIQUE, mobilePhone NULL UNIQUE (E.164, R16), passwordHash, name, createdAt)
 Session (id, tokenHash UNIQUE, userId → User, expiresAt, createdAt)
 Contact (id, type[CLIENTE|PROVEEDOR], firstNames, lastNames, searchName, dni, photoKey NULL,
          landlinePhone NULL (E.164, R14), createdAt, updatedAt, deletedAt NULL, createdById → User, updatedById → User)
@@ -55,7 +56,7 @@ reutiliza el mismo esquema solo para dar feedback rápido.
 | R4  | Al menos 1 y máximo 5 teléfonos móviles (R5). El fijo (R14) es aparte y no cuenta para este mínimo.                                                                                                                                                                                                                                                                                                                                      | El enunciado exige "uno o más"; el tope evita abuso.                                  |
 | R5  | Teléfono móvil = **prefijo de país** + **número**, en dos campos. El prefijo se elige en un desplegable (hoy solo `+51` Perú) y es la única fuente del código de país: el número **nunca** se re-interpreta para buscar un prefijo. El servidor solo comprueba que el prefijo esté en la lista permitida (`enum`). El usuario escribe solo el número: se eliminan espacios y guiones; si trae `+`, se rechaza ("el prefijo va en el selector"). Válido para `+51`: 9 dígitos que empiezan en 9. Se guarda en E.164 (`+51` + número). | Plan de numeración del MTC/OSIPTEL. El desplegable evita que el usuario escriba el prefijo y elimina la ambigüedad de "¿esto ya trae el 51?". E.164 permite detectar repetidos (R7). |
 | R6  | Al menos 1 y máximo 5 correos, formato válido, guardados en minúsculas.                                                                                                                                                                                                                                                                                               | "Uno o más"; minúsculas evita duplicados por mayúsculas.                              |
-| R7  | Dentro de un mismo contacto no se repiten teléfonos ni correos (comparando normalizados).                                                                                                                                                                                                                                                                             | Datos limpios.                                                                        |
+| R7  | Dentro de un mismo contacto no se repiten móviles ni correos, comparando ya normalizados (móvil en E.164 según R5, correo en minúsculas según R6): `999 888 777` y `999-888-777` son el mismo número; `Ana@x.pe` y `ana@x.pe`, el mismo correo. El fijo (R14) es uno solo, así que no puede repetirse. **Entre contactos distintos sí se pueden repetir** (dos contactos de la misma empresa pueden compartir central o correo). La unicidad global solo aplica a la cuenta del usuario (R16). | Datos limpios sin bloquear casos reales: varias personas de un mismo proveedor comparten medios de contacto. |
 | R8  | Un contacto **no** puede quedar sin medio de contacto: R4 y R6 lo garantizan.                                                                                                                                                                                                                                                                                         | Responde a la pregunta del enunciado.                                                 |
 | R9  | Foto: JPEG, PNG o WebP, máximo 2 MB, máx. 4000×4000 px. El tipo se verifica por los *magic bytes*, no por la extensión ni el `Content-Type` del navegador. Se re-codifica a WebP 512×512 (elimina EXIF/GPS).                                                                                                                                                          | Seguridad (archivos disfrazados) y privacidad (metadatos).                            |
 | R10 | La foto es **opcional**. Si no hay foto, se muestra un avatar generado con la inicial del primer nombre (no se guarda archivo). Al editar se puede subir, reemplazar o quitar. | Muchos proveedores/clientes no tienen foto disponible; bloquear el alta por eso empujaría a la gente de vuelta a la hoja de cálculo. El modelo sí soporta foto, como pide el enunciado. |
@@ -64,6 +65,7 @@ reutiliza el mismo esquema solo para dar feedback rápido.
 | R13 | Tipo de contacto obligatorio: Cliente o Proveedor.                                                                                                                                                                                                                                                                                                                    | El caso habla de ambos.                                                               |
 | R14 | Teléfono fijo: campo **opcional**, uno por contacto, solo Perú (sin desplegable). Se escribe como se marca dentro del país: **Lima** `01` + 7 dígitos; **provincias** `0` + código de área de 2 dígitos (41–84) + 6 dígitos. El `0` inicial es opcional; se eliminan espacios y guiones. Se guarda en E.164 sin el `0` (`01 1234567` → `+5111234567`). | Muchos proveedores tienen central fija. Separarlo del móvil deja una regla simple por campo. |
 | R15 | Restaurar un contacto eliminado solo se permite si **ningún contacto activo** tiene su DNI. Si lo tiene, se rechaza con `DNI_DUPLICADO` indicando cuál es el contacto activo; el índice único de R3 lo garantiza también ante dos operaciones simultáneas. La restauración queda en `AuditLog` (R12). La pantalla para restaurar está **fuera del alcance** de esta entrega; la regla fija cómo debe comportarse cuando se construya. | R11 promete que se puede recuperar, pero el DNI liberado pudo reutilizarse: restaurar sin esta regla rompería R3. |
+| R16 | Cuenta del usuario que inicia sesión: tiene **exactamente un correo** y **como máximo un móvil** (opcional, mismo formato que R5: `+51` + 9 dígitos que empiezan en 9, guardado en E.164). Ya con sesión iniciada, desde "Mi cuenta" puede cambiar ambos por otros que **ningún otro usuario** tenga registrado (comparando normalizados: correo en minúsculas, móvil en E.164). Lo garantizan los índices únicos de la BD, también ante dos cambios simultáneos; el servidor traduce el choque a `EMAIL_DUPLICADO` o `TELEFONO_DUPLICADO`. Cambiar el correo exige **escribir la contraseña actual** y **cierra las demás sesiones** del usuario (la actual sigue abierta). Cambiar solo el móvil no pide contraseña. No aplica a contactos (ver R7). | El correo es la credencial de acceso: si alguien encuentra una sesión abierta, sin la contraseña no puede apropiarse de la cuenta, y cerrar las otras sesiones expulsa a quien la estuviera usando. Únicos para que cada correo y móvil identifique a una sola persona. |
 
 ## 5. Búsqueda
 
@@ -90,7 +92,9 @@ La normalización del texto es una función pura con sus pruebas, la misma que c
 - Sin registro público. Usuarios se crean con `npm run user:create` (y el seed crea uno de prueba).
 - Contraseñas con **argon2id**. Mínimo 10 y máximo 128 caracteres; no se recortan (los espacios cuentan).
   El máximo evita que alguien envíe megabytes para que el servidor los hashee.
-- Correo del usuario: único, en minúsculas. Nombre visible: 2–100 caracteres.
+- Correo del usuario: único, en minúsculas. Nombre visible: 2–100 caracteres. Móvil opcional y único (R16).
+- Cambio de correo (R16): pide la contraseña actual (mismo límite de intentos que el login) y borra
+  las demás sesiones del usuario en la misma transacción que actualiza el correo.
 - Sesión en BD: al iniciar sesión se genera un token aleatorio de 32 bytes; en la cookie va el
 token y en la BD **solo su hash SHA-256** (si se filtra la BD, no se pueden secuestrar sesiones).
 - Cookie `HttpOnly`, `Secure` (en producción), `SameSite=Lax`, `Path=/`, con `Max-Age` de 30 días
@@ -135,3 +139,5 @@ token y en la BD **solo su hash SHA-256** (si se filtra la BD, no se pueden secu
 - [x] Valores del rate limit: login 10 intentos fallidos por email+IP → bloqueo de 15 min; escrituras 30 / min por usuario (sección 7).
 - [x] Búsqueda sin tildes con la columna derivada `searchName` en vez de la extensión `unaccent`: Prisma la consulta sin SQL a mano y la normalización se prueba con Vitest (sección 5).
 - [x] R15: restaurar solo si el DNI no está en uso por un contacto activo; la pantalla queda como mejora.
+- [x] R16: el usuario tiene un solo correo y un móvil opcional, ambos únicos entre usuarios y editables en "Mi cuenta"; cambiar el correo pide la contraseña y cierra las demás sesiones.
+- [x] R7: móviles y correos se pueden repetir entre contactos distintos; solo no dentro del mismo.
