@@ -27,6 +27,7 @@ env:
   LOGIN_MAX_FAILED_ATTEMPTS: "10"
   LOGIN_LOCKOUT_MINUTES: "15"
   WRITE_RATE_LIMIT_PER_MINUTE: "30"
+  STORAGE_DIR: ./storage/photos
 
 jobs:
   quality:

@@ -1,5 +1,7 @@
 import "server-only";
+import path from "node:path";
 import { z } from "zod";
+import { isInsideDirectory } from "@/lib/path-inside";
 
 /**
  * Variables de entorno del servidor, validadas una sola vez al arrancar.
@@ -10,6 +12,9 @@ import { z } from "zod";
  */
 /** Entero positivo leído de una variable de entorno (que siempre llega como texto). */
 const positiveInt = z.coerce.number().int().positive();
+
+/** Carpeta pública de Next: lo que esté aquí se sirve a cualquiera, sin sesión. */
+const PUBLIC_DIR = path.resolve("public");
 
 const envSchema = z
   .object({
@@ -26,6 +31,15 @@ const envSchema = z
 
     // Spec §7: escrituras (crear/editar/eliminar/subir foto) por minuto y por usuario.
     WRITE_RATE_LIMIT_PER_MINUTE: positiveInt,
+
+    // R9: fotos de contactos. Relativa a la carpeta del proyecto o absoluta.
+    STORAGE_DIR: z
+      .string()
+      .min(1)
+      .transform((directory) => path.resolve(directory))
+      .refine((directory) => !isInsideDirectory(PUBLIC_DIR, directory), {
+        error: "STORAGE_DIR no puede estar dentro de public/: las fotos quedarían públicas sin sesión",
+      }),
   })
   .refine((env) => env.SESSION_RENEW_THRESHOLD_DAYS < env.SESSION_TTL_DAYS, {
     error: "SESSION_RENEW_THRESHOLD_DAYS debe ser menor que SESSION_TTL_DAYS",

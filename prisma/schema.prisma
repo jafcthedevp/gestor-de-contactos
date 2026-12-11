@@ -64,7 +64,7 @@ model Contact {
   searchName    String      @db.VarChar(161)
   dni           String      @db.Char(8) // R2, R3 (ver índice parcial en la migración)
   landlinePhone String?     @db.VarChar(16) // R14, E.164
-  photoKey      String?     @db.VarChar(64) // R10: nombre del archivo en STORAGE_DIR, nunca una ruta
+  photoKey      String?     @unique @db.VarChar(64) // R9/R10: archivo en STORAGE_DIR (UUID.webp), nunca una ruta
   createdAt     DateTime    @default(now())
   updatedAt     DateTime    @updatedAt
   deletedAt     DateTime? // R11: eliminación lógica
