@@ -59,6 +59,9 @@ model Contact {
   type          ContactType // R13
   firstNames    String      @db.VarChar(80) // R1
   lastNames     String      @db.VarChar(80) // R1
+  // Spec §3/§5: derivado (nombres + apellidos, minúsculas, sin tildes). Lo escribe solo el servidor.
+  // 161 = 80 + 1 espacio + 80.
+  searchName    String      @db.VarChar(161)
   dni           String      @db.Char(8) // R2, R3 (ver índice parcial en la migración)
   landlinePhone String?     @db.VarChar(16) // R14, E.164
   photoKey      String?     @db.VarChar(64) // R10: nombre del archivo en STORAGE_DIR, nunca una ruta
@@ -83,11 +86,14 @@ model ContactPhone {
   id        String  @id @default(uuid(7)) @db.Uuid
   contactId String  @db.Uuid
   number    String  @db.VarChar(16) // R5, E.164
+  // Orden en que se escribieron (0 = el principal, el que muestra el listado).
+  position  Int     @db.SmallInt
   label     String? @db.VarChar(30)
 
   contact Contact @relation(fields: [contactId], references: [id], onDelete: Cascade)
 
   @@unique([contactId, number]) // R7 garantizado también por la BD
+  @@unique([contactId, position])
   @@map("contact_phones")
 }
 
@@ -95,11 +101,14 @@ model ContactEmail {
   id        String  @id @default(uuid(7)) @db.Uuid
   contactId String  @db.Uuid
   email     String  @db.VarChar(254) // R6, en minúsculas
+  // Orden en que se escribieron (0 = el principal, el que muestra el listado).
+  position  Int     @db.SmallInt
   label     String? @db.VarChar(30)
 
   contact Contact @relation(fields: [contactId], references: [id], onDelete: Cascade)
 
   @@unique([contactId, email]) // R7 garantizado también por la BD
+  @@unique([contactId, position])
   @@map("contact_emails")
 }
 
