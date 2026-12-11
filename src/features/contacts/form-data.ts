@@ -1,5 +1,6 @@
 import { MOBILE_PREFIXES, landlineForDisplay, splitMobileE164 } from "@/lib/peru-phone";
 import type { ContactDetailDTO } from "./dto";
+import { REMOVE_PHOTO_VALUE } from "./schema";
 
 /**
  * Nombres de los campos del formulario de contacto. Los móviles y correos se repiten (una fila por
@@ -40,6 +41,17 @@ export function contactFormDataToInput(formData: FormData): unknown {
   };
 }
 
+/**
+ * Campos de la foto (R9, R10) en la forma que espera `photoChangeSchema`. El archivo se pasa tal
+ * cual (File); el esquema y el servidor deciden si sirve.
+ */
+export function photoFormDataToInput(formData: FormData): unknown {
+  return {
+    photo: formData.get(CONTACT_FIELD.photo) ?? undefined,
+    removePhoto: formData.get(CONTACT_FIELD.removePhoto) ?? undefined,
+  };
+}
+
 /** Lo que muestra el formulario: siempre texto, tal como se escribió (o se cargó para editar). */
 export type ContactFormValues = {
   readonly type: string;
@@ -49,6 +61,8 @@ export type ContactFormValues = {
   readonly phones: ReadonlyArray<{ readonly prefix: string; readonly number: string }>;
   readonly emails: readonly string[];
   readonly landlinePhone: string;
+  /** Casilla «Quitar la foto» (R10). El archivo no se puede devolver: el navegador no lo permite. */
+  readonly removePhoto: boolean;
 };
 
 /** Formulario vacío: una fila de móvil (con el primer prefijo del desplegable, R5) y una de correo. */
@@ -60,6 +74,7 @@ export const EMPTY_CONTACT_FORM: ContactFormValues = {
   phones: [{ prefix: MOBILE_PREFIXES[0], number: "" }],
   emails: [""],
   landlinePhone: "",
+  removePhoto: false,
 };
 
 function textOf(value: FormDataEntryValue | null | undefined): string {
@@ -85,7 +100,14 @@ export function contactFormValues(formData: FormData): ContactFormValues {
     })),
     emails: formData.getAll(CONTACT_FIELD.email).map(textOf),
     landlinePhone: textOf(formData.get(CONTACT_FIELD.landlinePhone)),
+    removePhoto: formData.get(CONTACT_FIELD.removePhoto) === REMOVE_PHOTO_VALUE,
   };
+}
+
+/** ¿Se envió un archivo de foto? (tras un error hay que pedir que lo vuelva a elegir). */
+export function hasPhotoFile(formData: FormData): boolean {
+  const photo = formData.get(CONTACT_FIELD.photo);
+  return photo instanceof File && photo.size > 0;
 }
 
 /** Formulario de edición precargado con el contacto guardado. */
@@ -98,5 +120,6 @@ export function contactDetailToFormValues(detail: ContactDetailDTO): ContactForm
     phones: detail.mobilePhones.map((e164) => splitMobileE164(e164) ?? { prefix: "", number: e164 }),
     emails: detail.emails,
     landlinePhone: detail.landlinePhone === null ? "" : landlineForDisplay(detail.landlinePhone),
+    removePhoto: false,
   };
 }

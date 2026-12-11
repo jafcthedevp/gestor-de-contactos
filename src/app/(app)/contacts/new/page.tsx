@@ -15,6 +15,7 @@ async function NewContactForm() {
     <ContactForm
       action={createContactAction}
       initialValues={EMPTY_CONTACT_FORM}
+      currentPhotoUrl={null}
       submitLabel="Crear contacto"
       cancelHref={CONTACTS_PATH}
     />

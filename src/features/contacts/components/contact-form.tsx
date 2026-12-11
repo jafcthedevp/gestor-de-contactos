@@ -1,21 +1,25 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useActionState, useEffect, useId, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { Avatar } from "@/components/ui/avatar";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { FieldErrorText, FormAlert } from "@/components/ui/form-alert";
 import { TextField } from "@/components/ui/text-field";
 import { MOBILE_PREFIXES } from "@/lib/peru-phone";
+import { PHOTO_ACCEPT_ATTRIBUTE, PHOTO_HELP_TEXT, PHOTO_MAX_BYTES, PHOTO_TOO_LARGE_MESSAGE } from "@/lib/photo";
 import type { FieldErrors } from "@/lib/result";
 import type { ContactFormState } from "../actions";
 import { CONTACT_FIELD, type ContactFormValues } from "../form-data";
-import { CONTACT_TYPES, CONTACT_TYPE_LABELS, MAX_EMAILS, MAX_MOBILE_PHONES } from "../schema";
+import { CONTACT_TYPES, CONTACT_TYPE_LABELS, MAX_EMAILS, MAX_MOBILE_PHONES, REMOVE_PHOTO_VALUE } from "../schema";
 
 type ContactFormAction = (state: ContactFormState, formData: FormData) => Promise<ContactFormState>;
 
 type ContactFormProps = {
   readonly action: ContactFormAction;
   readonly initialValues: ContactFormValues;
+  /** Foto guardada (al editar), para mostrarla y ofrecer quitarla (R10). */
+  readonly currentPhotoUrl: string | null;
   readonly submitLabel: string;
   readonly cancelHref: string;
 };
@@ -32,7 +36,7 @@ const PREFIX_LABELS: Readonly<Record<(typeof MOBILE_PREFIXES)[number], string>> 
  * (una fila de móvil y una de correo); con JavaScript se pueden agregar y quitar filas.
  * Toda la validación la hace el servidor con `contactSchema`.
  */
-export function ContactForm({ action, initialValues, submitLabel, cancelHref }: ContactFormProps) {
+export function ContactForm({ action, initialValues, currentPhotoUrl, submitLabel, cancelHref }: ContactFormProps) {
   const [state, formAction, pending] = useActionState(action, INITIAL_STATE);
 
   return (
@@ -44,6 +48,8 @@ export function ContactForm({ action, initialValues, submitLabel, cancelHref }: 
         values={state.values ?? initialValues}
         errors={state.fieldErrors ?? {}}
         focusFirstError={state.submission > 0}
+        currentPhotoUrl={currentPhotoUrl}
+        photoDiscarded={state.photoDiscarded ?? false}
       />
       <div className="flex flex-wrap gap-3">
         <Button type="submit" disabled={pending}>
@@ -63,10 +69,14 @@ function ContactFields({
   values,
   errors,
   focusFirstError,
+  currentPhotoUrl,
+  photoDiscarded,
 }: {
   readonly values: ContactFormValues;
   readonly errors: FieldErrors;
   readonly focusFirstError: boolean;
+  readonly currentPhotoUrl: string | null;
+  readonly photoDiscarded: boolean;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const nextKey = useRef(values.phones.length + values.emails.length);
@@ -173,7 +183,118 @@ function ContactFields({
         className="sm:max-w-48"
         errors={errors.landlinePhone}
       />
+
+      <PhotoField
+        currentPhotoUrl={currentPhotoUrl}
+        removeChecked={values.removePhoto}
+        errors={[...(errors.photo ?? []), ...(errors.removePhoto ?? [])]}
+        discarded={photoDiscarded}
+      />
     </div>
+  );
+}
+
+/**
+ * R9/R10: foto opcional. El navegador solo ayuda (tipos en `accept`, aviso de peso antes de enviar,
+ * vista previa); el servidor revisa todo de nuevo. Un `<input type="file">` no se puede rellenar
+ * después de un error: por eso se avisa que hay que volver a elegir la foto.
+ *
+ * Elegir una foto y marcar «Quitar» se excluyen: elegir una desmarca la casilla y marcar la casilla
+ * descarta la foto elegida. Así el flujo es "elegir la foto y guardar". Sin JavaScript el servidor
+ * rechaza las dos a la vez (`photoChangeSchema`).
+ */
+function PhotoField({
+  currentPhotoUrl,
+  removeChecked,
+  errors,
+  discarded,
+}: {
+  readonly currentPhotoUrl: string | null;
+  readonly removeChecked: boolean;
+  readonly errors: readonly string[];
+  readonly discarded: boolean;
+}) {
+  const id = useId();
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [preview, setPreview] = useState<string | null>(null);
+  const [tooLarge, setTooLarge] = useState(false);
+  const [remove, setRemove] = useState(removeChecked);
+
+  // Libera la URL temporal de la vista previa al cambiarla o al desmontar.
+  useEffect(() => {
+    if (preview === null) return;
+    return () => URL.revokeObjectURL(preview);
+  }, [preview]);
+
+  function onChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    const fits = file === undefined || file.size <= PHOTO_MAX_BYTES;
+    // Un archivo demasiado grande se descarta antes de enviar: el servidor lo rechazaría igual.
+    if (!fits) event.currentTarget.value = "";
+    setTooLarge(!fits);
+    setPreview(file !== undefined && fits ? URL.createObjectURL(file) : null);
+    if (file !== undefined && fits) setRemove(false);
+  }
+
+  function onRemoveChange(event: ChangeEvent<HTMLInputElement>) {
+    const checked = event.currentTarget.checked;
+    setRemove(checked);
+    if (!checked) return;
+    if (fileInput.current !== null) fileInput.current.value = "";
+    setPreview(null);
+    setTooLarge(false);
+  }
+
+  const shownErrors = tooLarge ? [PHOTO_TOO_LARGE_MESSAGE, ...errors] : errors;
+  const hasErrors = shownErrors.length > 0;
+  // Lo que quedará al guardar: la foto elegida, la actual, o ninguna (se verá la inicial).
+  const shownPhoto = remove ? null : (preview ?? currentPhotoUrl);
+
+  return (
+    <fieldset className="flex flex-col gap-3 rounded-md border border-zinc-200 p-4 dark:border-zinc-800">
+      <legend className="px-1 text-sm font-medium">Foto (opcional)</legend>
+      <div className="flex flex-wrap items-center gap-4">
+        {shownPhoto === null ? null : <Avatar name="" photoUrl={shownPhoto} size="lg" />}
+        <div className="flex flex-col gap-1">
+          <label htmlFor={`${id}-file`} className="text-sm">
+            {currentPhotoUrl === null ? "Subir una foto" : "Reemplazar la foto"}
+          </label>
+          <input
+            ref={fileInput}
+            id={`${id}-file`}
+            name={CONTACT_FIELD.photo}
+            type="file"
+            accept={PHOTO_ACCEPT_ATTRIBUTE}
+            onChange={onChange}
+            aria-invalid={hasErrors}
+            aria-describedby={`${id}-help${hasErrors ? ` ${id}-error` : ""}`}
+            className="text-sm file:mr-3 file:rounded-md file:border-0 file:bg-zinc-100 file:px-3 file:py-2 file:text-sm file:font-medium hover:file:bg-zinc-200 dark:file:bg-zinc-800 dark:hover:file:bg-zinc-700"
+          />
+          <p id={`${id}-help`} className="text-xs text-zinc-500">
+            {PHOTO_HELP_TEXT} Se guarda recortada en cuadrado y sin datos de ubicación.
+          </p>
+        </div>
+      </div>
+      {currentPhotoUrl === null ? null : (
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            name={CONTACT_FIELD.removePhoto}
+            value={REMOVE_PHOTO_VALUE}
+            checked={remove}
+            onChange={onRemoveChange}
+            className="size-4 accent-zinc-900 dark:accent-zinc-100"
+          />
+          Quitar la foto (se mostrará la inicial)
+        </label>
+      )}
+      {discarded && !hasErrors ? (
+        <p className="text-sm text-amber-700 dark:text-amber-400">
+          Vuelve a elegir la foto: el navegador no la conserva después de un error.
+        </p>
+      ) : null}
+      <FieldErrorText id={`${id}-error`} errors={hasErrors ? shownErrors : undefined} />
+    </fieldset>
   );
 }
 

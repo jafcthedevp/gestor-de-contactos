@@ -9,13 +9,25 @@ const BASE: AuditedContact = {
   phones: ["+51987654321"],
   emails: ["ana@empresa.pe"],
   landlinePhone: null,
+  photoKey: null,
 };
 
+const PHOTO_A = "0190c9a0-0000-4000-8000-00000000000a.webp";
+const PHOTO_B = "0190c9a0-0000-4000-8000-00000000000b.webp";
+
 describe("diffContacts (R12)", () => {
+  it("audita subir, reemplazar y quitar la foto (R10) por su nombre de archivo", () => {
+    expect(diffContacts(BASE, { ...BASE, photoKey: PHOTO_A })).toEqual({ photoKey: { antes: null, despues: PHOTO_A } });
+    const withPhoto = { ...BASE, photoKey: PHOTO_A };
+    expect(diffContacts(withPhoto, { ...BASE, photoKey: PHOTO_B })).toEqual({ photoKey: { antes: PHOTO_A, despues: PHOTO_B } });
+    expect(diffContacts(withPhoto, BASE)).toEqual({ photoKey: { antes: PHOTO_A, despues: null } });
+    expect(diffContacts(withPhoto, withPhoto)).toEqual({});
+  });
+
   it("en un alta registra todos los campos con antes = null", () => {
     const diff = diffContacts(null, BASE);
     expect(Object.keys(diff).sort()).toEqual(
-      ["dni", "emails", "firstNames", "landlinePhone", "lastNames", "phones", "type"].sort(),
+      ["dni", "emails", "firstNames", "landlinePhone", "lastNames", "phones", "photoKey", "type"].sort(),
     );
     expect(diff.dni).toEqual({ antes: null, despues: "12345678" });
   });

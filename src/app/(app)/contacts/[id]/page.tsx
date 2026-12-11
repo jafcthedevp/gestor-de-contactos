@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense, type ReactNode } from "react";
-import { InitialAvatar } from "@/components/ui/avatar";
+import { Avatar } from "@/components/ui/avatar";
 import { buttonClasses } from "@/components/ui/button";
 import { deleteContactAction } from "@/features/contacts/actions";
 import { ContactTypeBadge } from "@/features/contacts/components/contact-list";
@@ -32,7 +32,7 @@ async function ContactDetail({ params }: Pick<PageProps<"/contacts/[id]">, "para
   return (
     <article className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center gap-4">
-        <InitialAvatar name={contact.firstNames} size="lg" />
+        <Avatar name={contact.firstNames} photoUrl={contact.photoUrl} size="lg" />
         <div className="flex flex-col gap-1">
           <h1 className="text-2xl font-semibold">{fullName}</h1>
           <ContactTypeBadge type={contact.type} />

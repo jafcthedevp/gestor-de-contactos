@@ -27,7 +27,7 @@ hojas de cálculo: sin datos perdidos, sin contactos duplicados y solo para usua
 - [x] Login con sesión persistente, logout y límite de intentos (+ pruebas de integración en CI)
 - [x] Validaciones de contactos (zod, R1–R14) con pruebas unitarias
 - [x] CRUD de contactos con auditoría, búsqueda sin tildes y paginado (+ pruebas de integración)
-- [ ] ⏳ Foto del contacto (R9, R10)
+- [x] Foto del contacto (R9, R10): subir, reemplazar y quitar; servida solo con sesión
 - [ ] ⏳ "Mi cuenta": cambiar correo y móvil del usuario (R16)
 - [ ] ⏳ Pruebas end-to-end (Playwright)
 
@@ -71,6 +71,10 @@ npm run dev            # http://localhost:3000
 npm run db:test:reset
 npm run test:integration
 ```
+
+Las fotos de contactos se guardan en `STORAGE_DIR` (por defecto `./storage/photos`, se crea sola
+al subir la primera y está en `.gitignore`). La app no arranca si esa carpeta está dentro de
+`public/`, porque las fotos quedarían accesibles sin sesión.
 
 ### Usuarios
 
@@ -125,8 +129,8 @@ rápido. Detalle completo en [`docs/spec.md`](docs/spec.md#4-reglas-de-negocio).
 | R6 | De 1 a 5 correos válidos, guardados en minúsculas | Evita duplicados por mayúsculas |
 | R7 | Sin móviles ni correos repetidos dentro de un contacto, comparando ya normalizados (`999 888 777` = `999-888-777`). Entre contactos distintos **sí** se pueden repetir | Datos limpios sin bloquear casos reales (dos personas de un mismo proveedor comparten central) |
 | R8 | Un contacto nunca queda sin medio de contacto (lo garantizan R4 y R6) | Responde a la pregunta del enunciado |
-| R9 | Foto JPEG/PNG/WebP, máx. 2 MB; tipo verificado por *magic bytes*; se re-codifica a WebP sin metadatos | Archivos disfrazados y fuga de GPS/EXIF |
-| R10 | Foto **opcional**; sin foto se muestra un avatar con la inicial | No bloquear el alta por no tener foto |
+| R9 | Foto JPEG/PNG/WebP, máx. 2 MB y 4000×4000 px; tipo verificado por *magic bytes*; se re-codifica a WebP 160×160 sin metadatos; solo se sirve con sesión | Archivos disfrazados, bombas de descompresión y fuga de GPS/EXIF |
+| R10 | Foto **opcional**; sin foto se muestra un avatar con la inicial. Reemplazar o quitar borra el archivo anterior | No bloquear el alta por no tener foto; una foto quitada no queda guardada |
 | R11 | Eliminar es lógico (*soft delete*); libera el DNI | "Se pierden datos": se puede recuperar y auditar |
 | R12 | Toda creación, edición y eliminación queda en un registro de auditoría | Saber quién cambió qué |
 | R13 | Tipo obligatorio: Cliente o Proveedor | El caso habla de ambos |
@@ -177,7 +181,7 @@ erDiagram
         string searchName "derivado: sin tildes, para buscar"
         string dni "único entre activos"
         string landlinePhone "opcional, E.164"
-        string photoKey "opcional"
+        string photoKey "opcional, único: UUID.webp en STORAGE_DIR"
         datetime deletedAt "soft delete"
     }
 ```
@@ -259,6 +263,11 @@ antes del commit.
 | Pruebas que usaban las constantes del código (`MAX_MOBILE_PHONES`) | **Corregido tras una prueba de mutación**: al cambiar a propósito el máximo de móviles de 5 a 6, ninguna prueba falló, porque la prueba leía el mismo número del código. Ahora las pruebas escriben el valor de la spec (5, 80) y fallan si alguien cambia la constante. |
 | Buscar con `contains` de Prisma tal cual | **Corregido tras fallar una prueba de integración**: Prisma no escapa `%` ni `_` en `LIKE`, así que buscar `_` devolvía todos los contactos. Se escapan antes de consultar (`lib/like-pattern.ts`). |
 | Ordenar los móviles y correos por su id | **Corregido**: el id (UUID v7) no garantiza el orden dentro del mismo milisegundo, y el listado muestra el primero. Se agregó la columna `position`. |
+| Leer las dimensiones de la foto con el límite de píxeles de sharp ya activo | **Corregido tras fallar una prueba**: una "bomba" PNG (1 MB, 20 000×20 000 px) se rechazaba, pero con "no se pudo leer la imagen" en vez de "supera 4000×4000 px". La cabecera se lee sin límite (no decodifica nada) para dar el mensaje correcto, y el límite queda como segundo candado al decodificar. |
+| Leer y escribir las fotos con `fs` sin más | **Corregido tras un aviso del build**: Turbopack no sabía qué archivos se leían (la carpeta sale de `STORAGE_DIR`) e iba a copiar todo el proyecto al despliegue. Se marcó cada acceso con `turbopackIgnore`, como indica la documentación de Next; el build quedó sin avisos. |
+| Registrar con `console.error` que no se pudo borrar una foto vieja | **Corregido por ESLint** (`no-console`): en vez de desactivar la regla, se creó `server/log.ts`, que solo acepta un nombre de evento y campos de texto (la clave UUID y el código de error), nunca objetos con datos personales. |
+| Tomar el campo de foto vacío solo como archivo vacío | **Ampliado tras el recorrido de punta a punta**: el navegador envía `filename=""` (llega como archivo vacío), pero `fetch` de Node omite el nombre y llega como texto `""`, que se rechazaba. Las dos formas significan "sin foto"; se probó también con un cuerpo multipart armado como lo envía un navegador. |
+| Dejar el límite de cuerpo de las Server Actions por defecto | **Corregido**: es 1 MB y cortaba fotos válidas de hasta 2 MB. Se fija en `next.config.ts` a partir de la misma constante de R9 (`PHOTO_MAX_BYTES` + margen para el texto). |
 | Responder 404 a un contacto eliminado | **Aceptado como límite de Next**: la página se transmite dentro de `<Suspense>` (obligatorio con Cache Components), así que el estado ya salió como 200. Next muestra "No encontrado" y agrega `noindex`, como dice su documentación. Se verificó que no se filtra ningún dato del contacto. |
 
 ### Cómo verifiqué lo que generó
@@ -314,6 +323,21 @@ una cookie inventada (no crea nada) y el límite de 30 escrituras por minuto.
 `db:test:reset` y las pruebas se niegan a correr si la variable falta, si el nombre no termina en
 `_test` o si es la misma BD que `DATABASE_URL` (probado con la variable ausente). Se comprobó
 contando filas que la BD de desarrollo queda igual después de `npm run test:integration`.
+- **Foto, reglas**: imágenes reales generadas con sharp: JPEG/PNG/WebP aceptados y convertidos a
+WebP 160×160; EXIF con GPS y marca de cámara eliminados (ni el texto queda en el archivo); giro
+según orientación EXIF (comprobado por el color de los píxeles); texto, GIF, SVG, TIFF y una
+cabecera PNG con basura rechazados; JPEG truncado; 4000 px aceptado y 4001 rechazado; bomba de
+descompresión; 2 MB exactos aceptados y un byte más rechazado. Disco: nombre UUID, sin temporales
+sueltos, claves con `../` o `\` no leen fuera de la carpeta.
+- **Foto, servicio y BD**: el archivo nuevo se borra si la BD rechaza el cambio o falla; el
+anterior se borra solo después de confirmar; errores de foto y de texto se muestran juntos;
+índice único de `photoKey`; la foto de un contacto eliminado deja de servirse.
+- **Foto, de punta a punta**: 37 comprobaciones contra `next start` (script fuera del repo):
+alta con foto, WebP 160×160 sin EXIF servido con `nosniff` y `private, no-cache`, 304 con ETag,
+sin sesión o con cookie inventada no se entrega, no es accesible por rutas públicas, `../` → 404,
+rechazos (texto con `.jpg`, SVG como PNG, 2 MB + 1, bomba) sin dejar archivos, reemplazar borra el
+archivo anterior, editar solo texto la conserva (también con un cuerpo como el de un navegador),
+quitar, y eliminar el contacto deja de servirla.
 - ⏳ Pruebas e2e en navegador (Playwright).
 
 ---
@@ -332,3 +356,8 @@ contando filas que la BD de desarrollo queda igual después de `npm run test:int
 - Índices de texto (`pg_trgm`) si los contactos llegan a decenas de miles: hoy la búsqueda recorre la tabla.
 - Avisar si otra persona editó el contacto mientras lo editabas (hoy gana el último en guardar;
   la auditoría registra ambos cambios).
+- Fotos en un almacenamiento de objetos (S3 o similar) si la app corre en más de una instancia, y
+  una tarea que borre archivos huérfanos (si el servidor se cae entre guardar el archivo y la BD).
+- Una página propia para una foto de más de ~2,25 MB enviada **sin JavaScript**: Next corta el
+  envío antes de leerlo y se ve el error genérico. Con JavaScript el formulario la descarta antes
+  de enviar.

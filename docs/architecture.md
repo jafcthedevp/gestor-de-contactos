@@ -54,7 +54,7 @@ src/
 │   ├── login/
 │   ├── (app)/                  # pantallas con sesión: encabezado común (no es la barrera)
 │   │   └── contacts/           # listado, new, [id], [id]/edit
-│   ├── api/photos/[key]/       # ⏳ sirve fotos SOLO con sesión (etapa de foto)
+│   ├── api/photos/[key]/       # sirve fotos SOLO con sesión y solo de contactos activos (R9)
 │   ├── page.tsx                # / → /contacts
 │   ├── not-found.tsx
 │   ├── error.tsx               # error inesperado → mensaje genérico con id de referencia
@@ -87,7 +87,10 @@ src/
 │   ├── password.ts             # argon2id
 │   ├── rate-limit.ts           # login (email+IP) y escrituras por usuario (spec §7)
 │   ├── prisma-errors.ts        # qué índice único se violó (DNI vs. otros)
-│   └── storage.ts              # ⏳ guardar/leer/borrar fotos en STORAGE_DIR
+│   ├── photo-processing.ts     # R9: magic bytes, dimensiones, re-codificación con sharp
+│   ├── file-storage.ts         # fotos en disco: nombre UUID, escritura atómica (probado con carpeta temporal)
+│   ├── storage.ts              # la instancia de la app, en STORAGE_DIR (fuera de public/, lo exige env.ts)
+│   └── log.ts                  # errores que no interrumpen al usuario, sin datos personales
 ├── lib/                        # puro: sin BD, sin Next, 100 % testeable
 │   ├── result.ts · field-errors.ts   # Result<T, E> y errores de zod por campo
 │   ├── text.ts                 # espacios, separadores de dígitos, quitar tildes
@@ -101,7 +104,9 @@ src/
 │   ├── failure-limiter.ts      # intentos por clave en una ventana (reloj inyectado)
 │   ├── client-ip.ts            # IP desde X-Forwarded-For
 │   ├── format.ts               # fechas en hora de Perú
-│   └── image-signature.ts      # ⏳ magic bytes (R9)
+│   ├── photo.ts                # R9: 2 MB, 4000 px, 160 px, formato de la clave (lo usa next.config.ts)
+│   ├── image-signature.ts      # magic bytes (R9)
+│   └── path-inside.ts          # ¿una carpeta está dentro de otra? (STORAGE_DIR vs. public/)
 ├── components/ui/              # Button, TextField, Avatar, FormAlert (sin lógica de negocio)
 └── proxy.ts
 prisma/

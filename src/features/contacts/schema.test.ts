@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { fieldErrorsFromZod } from "@/lib/field-errors";
-import { contactSchema } from "./schema";
+import { contactSchema, photoChangeSchema } from "./schema";
 
 // Los topes se escriben como literales (los de la spec), no con las constantes del código:
 // si alguien cambia la constante, la prueba debe fallar.
 const SPEC_MAX_MOBILE_PHONES = 5; // R4
 const SPEC_MAX_EMAILS = 5; // R6
+const SPEC_PHOTO_MAX_BYTES = 2 * 1024 * 1024; // R9
 
 const VALID = {
   type: "CLIENTE",
@@ -129,5 +130,48 @@ describe("contactSchema", () => {
     const errors = errorsOf({ ...VALID, dni: 12345678, emails: [42] });
     expect(errors.dni).toBeDefined();
     expect(errors["emails.0"]).toBeDefined();
+  });
+});
+
+describe("photoChangeSchema (R9, R10)", () => {
+  const file = (size: number, name = "foto.jpg") => new File([new Uint8Array(size)], name, { type: "image/jpeg" });
+  /** Lo que envía el navegador cuando no se eligió ningún archivo. */
+  const NO_FILE = new File([], "", { type: "application/octet-stream" });
+
+  function photoErrors(input: unknown) {
+    const result = photoChangeSchema.safeParse(input);
+    expect(result.success).toBe(false);
+    return result.success ? {} : fieldErrorsFromZod(result.error);
+  }
+
+  it("sin archivo y sin marcar «Quitar» → no se toca la foto (R10: es opcional)", () => {
+    expect(photoChangeSchema.parse({ photo: NO_FILE })).toEqual({ kind: "keep" });
+    expect(photoChangeSchema.parse({})).toEqual({ kind: "keep" });
+    expect(photoChangeSchema.parse({ photo: "" })).toEqual({ kind: "keep" });
+  });
+
+  it("«Quitar la foto» marcada → remove", () => {
+    expect(photoChangeSchema.parse({ photo: NO_FILE, removePhoto: "true" })).toEqual({ kind: "remove" });
+  });
+
+  it(`acepta exactamente ${SPEC_PHOTO_MAX_BYTES} bytes y rechaza uno más`, () => {
+    const atLimit = file(SPEC_PHOTO_MAX_BYTES);
+    expect(photoChangeSchema.parse({ photo: atLimit })).toEqual({ kind: "upload", file: atLimit });
+    expect(photoErrors({ photo: file(SPEC_PHOTO_MAX_BYTES + 1) })).toEqual({ photo: ["La foto pesa más de 2 MB"] });
+  });
+
+  it("un archivo con nombre pero vacío es un error, no «sin foto»", () => {
+    expect(photoErrors({ photo: file(0) }).photo).toEqual(["El archivo está vacío"]);
+  });
+
+  it("no se puede subir una foto y quitarla a la vez", () => {
+    expect(photoErrors({ photo: file(10), removePhoto: "true" }).photo).toEqual([
+      "Elige una foto nueva o marca «Quitar la foto», no las dos",
+    ]);
+  });
+
+  it("rechaza texto en lugar de archivo y valores raros en la casilla (entrada manipulada)", () => {
+    expect(photoErrors({ photo: "/etc/passwd" }).photo).toBeDefined();
+    expect(photoErrors({ photo: NO_FILE, removePhoto: "sí" }).removePhoto).toBeDefined();
   });
 });

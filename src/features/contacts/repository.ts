@@ -8,6 +8,7 @@ import { db } from "@/server/db";
 import { isUniqueViolationOf } from "@/server/prisma-errors";
 import { deletionDiff, diffContacts, type AuditedContact } from "./audit-diff";
 import type { ContactDetailDTO, ContactListItemDTO } from "./dto";
+import { contactPhotoPath } from "./paths";
 import type { ContactInput, ContactType } from "./schema";
 
 /** Si el enum de Prisma y CONTACT_TYPES (R13) se separan, esto deja de compilar. */
@@ -24,6 +25,9 @@ export const NO_ENCONTRADO_MESSAGE = "El contacto no existe o fue eliminado";
 /** Lo que se guarda: la entrada validada más los datos derivados que calcula el servicio. */
 export type ContactWrite = ContactInput & { readonly searchName: string };
 
+/** Foto en una edición (R10): no tocarla, o dejar esta clave (una nueva, o null para quitarla). */
+export type PhotoUpdate = { readonly kind: "keep" } | { readonly kind: "set"; readonly photoKey: string | null };
+
 type Tx = Prisma.TransactionClient;
 
 function scalarFields(data: ContactWrite) {
@@ -37,7 +41,7 @@ function scalarFields(data: ContactWrite) {
   };
 }
 
-function toAudited(data: ContactWrite): AuditedContact {
+function toAudited(data: ContactWrite, photoKey: string | null): AuditedContact {
   return {
     type: data.type,
     firstNames: data.firstNames,
@@ -46,7 +50,12 @@ function toAudited(data: ContactWrite): AuditedContact {
     phones: data.phones,
     emails: data.emails,
     landlinePhone: data.landlinePhone,
+    photoKey,
   };
+}
+
+function photoUrlOf(photoKey: string | null): string | null {
+  return photoKey === null ? null : contactPhotoPath(photoKey);
 }
 
 /**
@@ -62,9 +71,13 @@ async function lockActiveContact(tx: Tx, id: string): Promise<boolean> {
 
 const orderedValues = { orderBy: { position: "asc" } } as const;
 
-/** R3, R4–R7, R12–R14: crea el contacto con sus móviles y correos, y su registro de auditoría. */
+/**
+ * R3, R4–R7, R10, R12–R14: crea el contacto con sus móviles, correos y foto (ya guardada en disco,
+ * o null), y su registro de auditoría.
+ */
 export async function insertContact(
   data: ContactWrite,
+  photoKey: string | null,
   userId: string,
 ): Promise<Result<{ readonly id: string }, "DNI_DUPLICADO">> {
   try {
@@ -72,6 +85,7 @@ export async function insertContact(
       const contact = await tx.contact.create({
         data: {
           ...scalarFields(data),
+          photoKey,
           createdById: userId,
           updatedById: userId,
           phones: { create: data.phones.map((number, position) => ({ number, position })) },
@@ -80,7 +94,7 @@ export async function insertContact(
         select: { id: true },
       });
       await tx.auditLog.create({
-        data: { action: "CREATE", userId, contactId: contact.id, diff: diffContacts(null, toAudited(data)) },
+        data: { action: "CREATE", userId, contactId: contact.id, diff: diffContacts(null, toAudited(data, photoKey)) },
       });
       return contact.id;
     });
@@ -93,12 +107,19 @@ export async function insertContact(
   }
 }
 
+export type UpdateContactValue = {
+  readonly changed: boolean;
+  /** Foto que dejó de usarse (reemplazada o quitada): el servicio borra el archivo. */
+  readonly unusedPhotoKey: string | null;
+};
+
 /** Edita un contacto activo. Si nada cambió no escribe ni audita. */
 export async function updateContact(
   id: string,
   data: ContactWrite,
+  photo: PhotoUpdate,
   userId: string,
-): Promise<Result<{ readonly changed: boolean }, "DNI_DUPLICADO" | "NO_ENCONTRADO">> {
+): Promise<Result<UpdateContactValue, "DNI_DUPLICADO" | "NO_ENCONTRADO">> {
   try {
     return await db.$transaction(async (tx) => {
       if (!(await lockActiveContact(tx, id))) return err("NO_ENCONTRADO", NO_ENCONTRADO_MESSAGE);
@@ -111,22 +132,25 @@ export async function updateContact(
           lastNames: true,
           dni: true,
           landlinePhone: true,
+          photoKey: true,
           phones: { select: { number: true }, ...orderedValues },
           emails: { select: { email: true }, ...orderedValues },
         },
       });
+      const photoKey = photo.kind === "keep" ? current.photoKey : photo.photoKey;
       const before: AuditedContact = {
         ...current,
         phones: current.phones.map((phone) => phone.number),
         emails: current.emails.map((email) => email.email),
       };
-      const diff = diffContacts(before, toAudited(data));
-      if (Object.keys(diff).length === 0) return ok({ changed: false });
+      const diff = diffContacts(before, toAudited(data, photoKey));
+      if (Object.keys(diff).length === 0) return ok({ changed: false, unusedPhotoKey: null });
 
       await tx.contact.update({
         where: { id },
         data: {
           ...scalarFields(data),
+          photoKey,
           updatedById: userId,
           // Reemplazo completo: el orden (position) es parte del dato y R7 se respeta en cada lista.
           phones: { deleteMany: {}, create: data.phones.map((number, position) => ({ number, position })) },
@@ -134,7 +158,7 @@ export async function updateContact(
         },
       });
       await tx.auditLog.create({ data: { action: "UPDATE", userId, contactId: id, diff } });
-      return ok({ changed: true });
+      return ok({ changed: true, unusedPhotoKey: current.photoKey !== photoKey ? current.photoKey : null });
     });
   } catch (error) {
     if (isUniqueViolationOf(error, DNI_ACTIVE_INDEX)) {
@@ -203,6 +227,7 @@ export async function findContactsPage(
         firstNames: true,
         lastNames: true,
         dni: true,
+        photoKey: true,
         phones: { select: { number: true }, ...firstValue },
         emails: { select: { email: true }, ...firstValue },
       },
@@ -210,9 +235,10 @@ export async function findContactsPage(
     db.contact.count({ where }),
   ]);
 
-  const items = rows.map(({ dni, phones, emails, ...contact }): ContactListItemDTO => ({
+  const items = rows.map(({ dni, photoKey, phones, emails, ...contact }): ContactListItemDTO => ({
     ...contact,
     maskedDni: maskDni(dni),
+    photoUrl: photoUrlOf(photoKey),
     // R4/R6 garantizan al menos uno; "" solo si la BD se editara a mano saltándose la app.
     mainMobilePhone: phones[0]?.number ?? "",
     mainEmail: emails[0]?.email ?? "",
@@ -231,6 +257,7 @@ export async function findContactDetail(id: string): Promise<ContactDetailDTO | 
       lastNames: true,
       dni: true,
       landlinePhone: true,
+      photoKey: true,
       createdAt: true,
       updatedAt: true,
       createdBy: { select: { name: true } },
@@ -241,12 +268,22 @@ export async function findContactDetail(id: string): Promise<ContactDetailDTO | 
   });
   if (contact === null) return null;
 
-  const { phones, emails, createdBy, updatedBy, ...rest } = contact;
+  const { phones, emails, createdBy, updatedBy, photoKey, ...rest } = contact;
   return {
     ...rest,
+    photoUrl: photoUrlOf(photoKey),
     mobilePhones: phones.map((phone) => phone.number),
     emails: emails.map((email) => email.email),
     createdByName: createdBy.name,
     updatedByName: updatedBy.name,
   };
+}
+
+/**
+ * R9/R11: ¿la foto pertenece a un contacto activo? La ruta de fotos solo sirve esas: la de un
+ * contacto eliminado o una clave que nadie usa responden igual que si no existieran.
+ */
+export async function isActiveContactPhoto(photoKey: string): Promise<boolean> {
+  const contact = await db.contact.findFirst({ where: { photoKey, deletedAt: null }, select: { id: true } });
+  return contact !== null;
 }

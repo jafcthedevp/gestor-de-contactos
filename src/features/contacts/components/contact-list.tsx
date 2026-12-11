@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { InitialAvatar } from "@/components/ui/avatar";
+import { Avatar } from "@/components/ui/avatar";
 import { buttonClasses } from "@/components/ui/button";
 import { SEARCH_QUERY_MAX_LENGTH } from "@/lib/contact-search";
 import { formatMobileForDisplay } from "@/lib/peru-phone";
@@ -77,7 +77,7 @@ function ContactListItem({ contact }: { readonly contact: ContactListItemDTO }) 
         href={contactPath(contact.id)}
         className="grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-1 rounded-md px-3 py-3 hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-zinc-500 md:grid-cols-[auto_2fr_1fr_1fr_2fr] dark:hover:bg-zinc-900"
       >
-        <InitialAvatar name={contact.firstNames} />
+        <Avatar name={contact.firstNames} photoUrl={contact.photoUrl} />
         <span className="flex flex-wrap items-center gap-2">
           <span className="font-medium">{fullName}</span>
           <ContactTypeBadge type={contact.type} />

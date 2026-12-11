@@ -9,3 +9,10 @@ export function contactPath(id: string): string {
 export function editContactPath(id: string): string {
   return `${contactPath(id)}/edit`;
 }
+
+/** R9: las fotos se sirven solo con sesión, por `app/api/photos/[key]/route.ts`. */
+export const PHOTOS_PATH = "/api/photos";
+
+export function contactPhotoPath(photoKey: string): string {
+  return `${PHOTOS_PATH}/${encodeURIComponent(photoKey)}`;
+}

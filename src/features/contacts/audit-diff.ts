@@ -12,6 +12,8 @@ export type AuditedContact = {
   readonly phones: readonly string[];
   readonly emails: readonly string[];
   readonly landlinePhone: string | null;
+  /** R9/R10: nombre del archivo (UUID), no la imagen. Cambia al subir, reemplazar o quitar. */
+  readonly photoKey: string | null;
 };
 
 type AuditValue = string | readonly string[] | null;
@@ -26,6 +28,7 @@ const AUDITED_FIELDS = [
   "phones",
   "emails",
   "landlinePhone",
+  "photoKey",
 ] as const satisfies ReadonlyArray<keyof AuditedContact>;
 
 function sameValue(a: AuditValue, b: AuditValue): boolean {

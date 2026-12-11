@@ -18,6 +18,7 @@ async function EditContactForm({ params }: Pick<PageProps<"/contacts/[id]/edit">
     <ContactForm
       action={updateContactAction.bind(null, contact.id)}
       initialValues={contactDetailToFormValues(contact)}
+      currentPhotoUrl={contact.photoUrl}
       submitLabel="Guardar cambios"
       cancelHref={contactPath(contact.id)}
     />

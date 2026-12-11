@@ -11,6 +11,8 @@ export type ContactListItemDTO = {
   readonly mainMobilePhone: string;
   /** El primer correo escrito (R6 garantiza que existe). */
   readonly mainEmail: string;
+  /** Ruta autenticada de la foto, o null para mostrar la inicial (R10). */
+  readonly photoUrl: string | null;
 };
 
 export type ContactListPageDTO = {
@@ -31,6 +33,8 @@ export type ContactDetailDTO = {
   readonly emails: readonly string[];
   /** E.164 o null (R14). */
   readonly landlinePhone: string | null;
+  /** Ruta autenticada de la foto, o null para mostrar la inicial (R10). */
+  readonly photoUrl: string | null;
   readonly createdAt: Date;
   readonly updatedAt: Date;
   readonly createdByName: string;

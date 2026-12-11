@@ -5,7 +5,13 @@ import { redirect } from "next/navigation";
 import type { FieldErrors } from "@/lib/result";
 import { TOO_MANY_WRITES_MESSAGE, consumeWriteQuota } from "@/server/rate-limit";
 import { requireUser } from "@/server/session";
-import { contactFormDataToInput, contactFormValues, type ContactFormValues } from "./form-data";
+import {
+  contactFormDataToInput,
+  contactFormValues,
+  hasPhotoFile,
+  photoFormDataToInput,
+  type ContactFormValues,
+} from "./form-data";
 import { CONTACTS_PATH, contactPath } from "./paths";
 import { createContact, editContact, removeContact } from "./service";
 
@@ -22,6 +28,8 @@ export type ContactFormState = {
   readonly message?: string;
   readonly fieldErrors?: FieldErrors;
   readonly values?: ContactFormValues;
+  /** Se envió una foto pero el guardado falló: el navegador no la conserva, hay que elegirla otra vez. */
+  readonly photoDiscarded?: boolean;
 };
 
 function failedSubmission(
@@ -35,6 +43,7 @@ function failedSubmission(
     message,
     ...(fieldErrors === undefined ? {} : { fieldErrors }),
     values: contactFormValues(formData),
+    photoDiscarded: hasPhotoFile(formData),
   };
 }
 
@@ -42,7 +51,7 @@ export async function createContactAction(previous: ContactFormState, formData: 
   const user = await requireUser();
   if (!consumeWriteQuota(user.id)) return failedSubmission(previous, formData, TOO_MANY_WRITES_MESSAGE);
 
-  const result = await createContact(contactFormDataToInput(formData), user.id);
+  const result = await createContact(contactFormDataToInput(formData), photoFormDataToInput(formData), user.id);
   if (!result.ok) return failedSubmission(previous, formData, result.error.message, result.error.fieldErrors);
 
   revalidatePath(CONTACTS_PATH);
@@ -58,7 +67,12 @@ export async function updateContactAction(
   const user = await requireUser();
   if (!consumeWriteQuota(user.id)) return failedSubmission(previous, formData, TOO_MANY_WRITES_MESSAGE);
 
-  const result = await editContact(contactId, contactFormDataToInput(formData), user.id);
+  const result = await editContact(
+    contactId,
+    contactFormDataToInput(formData),
+    photoFormDataToInput(formData),
+    user.id,
+  );
   if (!result.ok) return failedSubmission(previous, formData, result.error.message, result.error.fieldErrors);
 
   revalidatePath(CONTACTS_PATH);

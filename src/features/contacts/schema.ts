@@ -3,11 +3,13 @@ import { dniSchema } from "@/lib/dni";
 import { emailSchema } from "@/lib/email";
 import { personNameSchema } from "@/lib/person-name";
 import { MOBILE_PREFIXES, parseLandline, parseMobileNumber } from "@/lib/peru-phone";
+import { PHOTO_MAX_BYTES, PHOTO_TOO_LARGE_MESSAGE } from "@/lib/photo";
 
 /**
  * Reglas de negocio de un contacto (spec §4). Es el ÚNICO esquema: el servidor lo usa siempre y el
  * formulario puede reutilizarlo para dar feedback rápido. Puro: sin BD ni Next.
- * La foto (R9, R10) llega como archivo y se valida aparte, en el servidor.
+ * La foto (R9, R10) tiene su propio esquema (`photoChangeSchema`): aquí solo lo que se ve sin abrir
+ * la imagen; el contenido lo verifica el servidor (`server/photo-processing.ts`).
  */
 
 /** R13. Debe coincidir con el enum ContactType de Prisma (lo comprueba repository.ts). */
@@ -96,3 +98,60 @@ export const contactSchema = z.object({
 
 /** Contacto ya validado y normalizado (móviles y fijo en E.164, correos en minúsculas). */
 export type ContactInput = z.output<typeof contactSchema>;
+
+/** Valor que envía la casilla «Quitar la foto» cuando está marcada. */
+export const REMOVE_PHOTO_VALUE = "true";
+
+export const PHOTO_AND_REMOVE_MESSAGE = "Elige una foto nueva o marca «Quitar la foto», no las dos";
+export const PHOTO_INVALID_MESSAGE = "Foto inválida";
+export const PHOTO_EMPTY_MESSAGE = "El archivo está vacío";
+
+/** Qué hacer con la foto al guardar (R10: subir, reemplazar o quitar; o no tocarla). */
+export type PhotoChange =
+  | { readonly kind: "keep" }
+  | { readonly kind: "remove" }
+  | { readonly kind: "upload"; readonly file: File };
+
+/**
+ * R9/R10. Campo de archivo: sin archivo elegido el navegador envía uno vacío y sin nombre
+ * (`filename=""`), que significa "no subir nada". El peso se revisa aquí; el tipo real, las
+ * dimensiones y la re-codificación, en el servidor. Los errores van al campo `photo`.
+ */
+const photoFileSchema = z
+  .unknown()
+  // Sin `.optional()` zod 4 exige la clave aunque el tipo sea unknown.
+  .optional()
+  .transform((value, ctx): File | null => {
+    // Campo ausente, o vacío enviado como texto (algunos clientes, p. ej. `fetch` de Node, omiten
+    // `filename=""` y el campo llega como ""). Igual que el fijo vacío (R14): no hay valor.
+    if (value === undefined || value === "") return null;
+    if (!(value instanceof File)) {
+      ctx.addIssue({ code: "custom", message: PHOTO_INVALID_MESSAGE });
+      return z.NEVER;
+    }
+    if (value.size === 0) {
+      if (value.name === "") return null;
+      ctx.addIssue({ code: "custom", message: PHOTO_EMPTY_MESSAGE });
+      return z.NEVER;
+    }
+    if (value.size > PHOTO_MAX_BYTES) {
+      ctx.addIssue({ code: "custom", message: PHOTO_TOO_LARGE_MESSAGE });
+      return z.NEVER;
+    }
+    return value;
+  });
+
+export const photoChangeSchema = z
+  .object({
+    photo: photoFileSchema,
+    removePhoto: z.literal(REMOVE_PHOTO_VALUE, { error: PHOTO_INVALID_MESSAGE }).optional(),
+  })
+  .transform(({ photo, removePhoto }, ctx): PhotoChange => {
+    const remove = removePhoto !== undefined;
+    if (photo !== null && remove) {
+      ctx.addIssue({ code: "custom", message: PHOTO_AND_REMOVE_MESSAGE, path: ["photo"] });
+      return z.NEVER;
+    }
+    if (photo !== null) return { kind: "upload", file: photo };
+    return remove ? { kind: "remove" } : { kind: "keep" };
+  });

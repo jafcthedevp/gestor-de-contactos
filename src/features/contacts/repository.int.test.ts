@@ -6,6 +6,7 @@ import {
   findContactDetail,
   findContactsPage,
   insertContact,
+  isActiveContactPhoto,
   softDeleteContact,
   updateContact,
   type ContactListFilter,
@@ -34,6 +35,13 @@ afterAll(async () => {
   await db.$disconnect();
 });
 
+const KEEP_PHOTO = { kind: "keep" } as const;
+
+/** Clave con el formato real (UUID v4 + .webp). El repositorio no toca el disco: solo la columna. */
+function randomPhotoKey(): string {
+  return `${randomUUID()}.webp`;
+}
+
 function randomDni(): string {
   return String(randomInt(10_000_000, 100_000_000));
 }
@@ -60,7 +68,7 @@ function contactData(overrides: Partial<ContactWrite> = {}): ContactWrite {
 
 async function create(overrides: Partial<ContactWrite> = {}): Promise<{ id: string; data: ContactWrite }> {
   const data = contactData(overrides);
-  const result = await insertContact(data, userId);
+  const result = await insertContact(data, null, userId);
   if (!result.ok) throw new Error(`No se pudo crear el contacto de prueba: ${result.error.code}`);
   return { id: result.value.id, data };
 }
@@ -94,13 +102,13 @@ describe("contacts repository contra Postgres", () => {
 
   it("R3: rechaza un DNI de otro contacto activo con DNI_DUPLICADO", async () => {
     const { data } = await create();
-    const result = await insertContact(contactData({ dni: data.dni }), userId);
+    const result = await insertContact(contactData({ dni: data.dni }), null, userId);
     expect(result.ok ? null : result.error).toMatchObject({ code: "DNI_DUPLICADO", fieldErrors: { dni: expect.any(Array) } });
   });
 
   it("R3: con 5 altas simultáneas del mismo DNI gana exactamente una", async () => {
     const dni = randomDni();
-    const results = await Promise.all(Array.from({ length: 5 }, () => insertContact(contactData({ dni }), userId)));
+    const results = await Promise.all(Array.from({ length: 5 }, () => insertContact(contactData({ dni }), null, userId)));
     expect(results.filter((result) => result.ok)).toHaveLength(1);
     expect(results.filter((result) => !result.ok && result.error.code === "DNI_DUPLICADO")).toHaveLength(4);
   });
@@ -116,7 +124,7 @@ describe("contacts repository contra Postgres", () => {
     expect((await search(data.dni)).items.map((item) => item.id)).not.toContain(id);
     expect((await auditOf(id)).map((entry) => entry.action)).toEqual(["CREATE", "DELETE"]);
 
-    const reused = await insertContact(contactData({ dni: data.dni }), userId);
+    const reused = await insertContact(contactData({ dni: data.dni }), null, userId);
     expect(reused.ok).toBe(true);
   });
 
@@ -125,7 +133,7 @@ describe("contacts repository contra Postgres", () => {
     await softDeleteContact(id, userId);
 
     expect((await softDeleteContact(id, userId)).ok).toBe(false);
-    const updated = await updateContact(id, data, userId);
+    const updated = await updateContact(id, data, KEEP_PHOTO, userId);
     expect(updated.ok ? null : updated.error.code).toBe("NO_ENCONTRADO");
     expect((await softDeleteContact(randomUUID(), userId)).ok).toBe(false);
   });
@@ -135,7 +143,7 @@ describe("contacts repository contra Postgres", () => {
     const [first, second] = data.phones;
     const changed = { ...data, phones: [second ?? "", first ?? ""], type: "PROVEEDOR" as const };
 
-    expect(await updateContact(id, changed, userId)).toEqual({ ok: true, value: { changed: true } });
+    expect(await updateContact(id, changed, KEEP_PHOTO, userId)).toEqual({ ok: true, value: { changed: true, unusedPhotoKey: null } });
 
     expect((await findContactDetail(id))?.mobilePhones).toEqual([second, first]);
     const audit = await auditOf(id);
@@ -145,7 +153,7 @@ describe("contacts repository contra Postgres", () => {
 
   it("editar sin cambios no escribe ni audita", async () => {
     const { id, data } = await create();
-    expect(await updateContact(id, data, userId)).toEqual({ ok: true, value: { changed: false } });
+    expect(await updateContact(id, data, KEEP_PHOTO, userId)).toEqual({ ok: true, value: { changed: false, unusedPhotoKey: null } });
     expect(await auditOf(id)).toHaveLength(1);
   });
 
@@ -153,11 +161,79 @@ describe("contacts repository contra Postgres", () => {
     const other = await create();
     const { id, data } = await create();
 
-    const result = await updateContact(id, { ...data, dni: other.data.dni, firstNames: "Otro" }, userId);
+    const result = await updateContact(id, { ...data, dni: other.data.dni, firstNames: "Otro" }, KEEP_PHOTO, userId);
 
     expect(result.ok ? null : result.error.code).toBe("DNI_DUPLICADO");
     expect((await findContactDetail(id))?.firstNames).toBe(data.firstNames);
     expect(await auditOf(id)).toHaveLength(1);
+  });
+
+  describe("foto (R9, R10)", () => {
+    it("se crea con foto: el detalle y el listado dan su ruta autenticada, y queda auditada", async () => {
+      const photoKey = randomPhotoKey();
+      const data = contactData();
+      const created = await insertContact(data, photoKey, userId);
+      if (!created.ok) throw new Error(created.error.code);
+
+      expect((await findContactDetail(created.value.id))?.photoUrl).toBe(`/api/photos/${photoKey}`);
+      const item = (await search(data.dni)).items.find((row) => row.id === created.value.id);
+      expect(item?.photoUrl).toBe(`/api/photos/${photoKey}`);
+      expect((await auditOf(created.value.id))[0]?.diff).toMatchObject({ photoKey: { antes: null, despues: photoKey } });
+      expect(await isActiveContactPhoto(photoKey)).toBe(true);
+    });
+
+    it("sin foto: photoUrl es null (la pantalla muestra la inicial)", async () => {
+      const { id } = await create();
+      expect((await findContactDetail(id))?.photoUrl).toBeNull();
+    });
+
+    it("reemplazar devuelve la clave anterior para borrar su archivo y audita el cambio", async () => {
+      const oldKey = randomPhotoKey();
+      const newKey = randomPhotoKey();
+      const data = contactData();
+      const created = await insertContact(data, oldKey, userId);
+      if (!created.ok) throw new Error(created.error.code);
+      const id = created.value.id;
+
+      const result = await updateContact(id, data, { kind: "set", photoKey: newKey }, userId);
+      expect(result).toEqual({ ok: true, value: { changed: true, unusedPhotoKey: oldKey } });
+      expect((await auditOf(id))[1]?.diff).toEqual({ photoKey: { antes: oldKey, despues: newKey } });
+      expect(await isActiveContactPhoto(oldKey)).toBe(false);
+      expect(await isActiveContactPhoto(newKey)).toBe(true);
+    });
+
+    it("quitar deja la foto en null; conservarla no cambia nada", async () => {
+      const photoKey = randomPhotoKey();
+      const data = contactData();
+      const created = await insertContact(data, photoKey, userId);
+      if (!created.ok) throw new Error(created.error.code);
+      const id = created.value.id;
+
+      expect(await updateContact(id, data, KEEP_PHOTO, userId)).toEqual({
+        ok: true,
+        value: { changed: false, unusedPhotoKey: null },
+      });
+      expect(await updateContact(id, data, { kind: "set", photoKey: null }, userId)).toEqual({
+        ok: true,
+        value: { changed: true, unusedPhotoKey: photoKey },
+      });
+      expect((await findContactDetail(id))?.photoUrl).toBeNull();
+    });
+
+    it("R11: la foto de un contacto eliminado deja de servirse", async () => {
+      const photoKey = randomPhotoKey();
+      const created = await insertContact(contactData(), photoKey, userId);
+      if (!created.ok) throw new Error(created.error.code);
+
+      await softDeleteContact(created.value.id, userId);
+      expect(await isActiveContactPhoto(photoKey)).toBe(false);
+    });
+
+    it("dos contactos no pueden compartir el mismo archivo (índice único)", async () => {
+      const photoKey = randomPhotoKey();
+      await insertContact(contactData(), photoKey, userId);
+      await expect(insertContact(contactData(), photoKey, userId)).rejects.toThrow();
+    });
   });
 
   describe("búsqueda (spec §5)", () => {
