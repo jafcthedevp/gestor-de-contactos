@@ -18,7 +18,7 @@ src/proxy.ts ─────────── chequeo optimista: sin cookie →
 app/ (página o Server Action)
    │  1. requireUser()        ← valida la sesión contra la BD (barrera real)
    │  2. rateLimit(user)      ← solo en escrituras
-   │  3. schema.parse(input)  ← zod, reglas R1–R14
+   │  3. schema.parse(input)  ← zod, reglas R1–R16
    ▼
 features/<x>/service.ts ──── casos de uso: reglas que necesitan BD (DNI duplicado,
    │                         auditoría, foto) — devuelve Result<T>
@@ -53,7 +53,8 @@ src/
 ├── app/                        # Rutas. Delgado: arma la página y llama a features/
 │   ├── login/
 │   ├── (app)/                  # pantallas con sesión: encabezado común (no es la barrera)
-│   │   └── contacts/           # listado, new, [id], [id]/edit
+│   │   ├── contacts/           # listado, new, [id], [id]/edit
+│   │   └── account/            # "Mi cuenta" (R16): correo y móviles del usuario
 │   ├── api/photos/[key]/       # sirve fotos SOLO con sesión y solo de contactos activos (R9)
 │   ├── page.tsx                # / → /contacts
 │   ├── not-found.tsx
@@ -66,7 +67,17 @@ src/
 │   │   └── components/
 │   ├── users/                  # alta de usuarios (la usan el script y el seed)
 │   │   ├── schema.ts · service.ts · repository.ts · dto.ts
-│   │   └── *.test.ts
+│   │   └── *.test.ts · user-phones.int.test.ts   # restricciones de user_phones (R16)
+│   ├── account/                # "Mi cuenta" (R16): la cuenta del usuario con sesión
+│   │   ├── actions.ts          # cambiar correo / móviles (requireSession → límite → servicio)
+│   │   ├── queries.ts          # la propia cuenta (requireUser → servicio)
+│   │   ├── service.ts          # contraseña con el contador del login, Result por código
+│   │   ├── repository.ts       # correo + cierre de las demás sesiones; móviles con la fila bloqueada
+│   │   ├── schema.ts           # zod: correo, 0–2 móviles sin repetir; mínimo como función pura
+│   │   ├── form-data.ts        # filas fijas de móvil ↔ entrada del esquema
+│   │   ├── dto.ts · paths.ts
+│   │   ├── components/
+│   │   └── *.test.ts · repository.int.test.ts
 │   └── contacts/
 │       ├── actions.ts          # crear / editar / eliminar (requireUser → límite → servicio)
 │       ├── queries.ts          # lecturas para Server Components (requireUser → servicio)
@@ -81,7 +92,7 @@ src/
 ├── server/                     # transversal, solo servidor (import 'server-only')
 │   ├── db.ts                   # PrismaClient único
 │   ├── env.ts                  # variables de entorno validadas con zod
-│   ├── session.ts              # cookie + requireUser()/getCurrentUser() (usa Next)
+│   ├── session.ts              # cookie + requireUser()/requireSession()/getCurrentUser() (usa Next)
 │   ├── session-store.ts        # sesiones en la BD: crear, validar, renovar, borrar (sin Next)
 │   ├── session-config.ts       # duración y cookie desde env.ts (lo usa también el proxy)
 │   ├── password.ts             # argon2id
@@ -97,17 +108,20 @@ src/
 │   ├── person-name.ts          # R1
 │   ├── dni.ts                  # R2 y DNI enmascarado
 │   ├── peru-phone.ts           # R5 (móvil) y R14 (fijo), formatos para mostrar
+│   ├── mobile-phone-schema.ts  # R5 en zod: lo usan contactos (R4) y la cuenta (R16)
+│   ├── list-duplicates.ts      # R7 / R16: marcar valores repetidos en una lista
 │   ├── email.ts · user-fields.ts     # correo (R6, spec §6), contraseña y nombre de usuario
 │   ├── contact-search.ts       # searchName y criterios de búsqueda (spec §5)
 │   ├── like-pattern.ts         # escapar % y _ (Prisma no lo hace en `contains`)
 │   ├── session-token.ts · session-policy.ts · session-cookie.ts
 │   ├── failure-limiter.ts      # intentos por clave en una ventana (reloj inyectado)
+│   ├── login-attempt-key.ts    # clave correo + IP, compartida por el login y el cambio de correo
 │   ├── client-ip.ts            # IP desde X-Forwarded-For
 │   ├── format.ts               # fechas en hora de Perú
 │   ├── photo.ts                # R9: 2 MB, 4000 px, 160 px, formato de la clave (lo usa next.config.ts)
 │   ├── image-signature.ts      # magic bytes (R9)
 │   └── path-inside.ts          # ¿una carpeta está dentro de otra? (STORAGE_DIR vs. public/)
-├── components/ui/              # Button, TextField, Avatar, FormAlert (sin lógica de negocio)
+├── components/ui/              # Button, TextField, Avatar, FormAlert, FormNotice (sin lógica de negocio)
 └── proxy.ts
 prisma/
 ├── schema.prisma
@@ -143,7 +157,8 @@ Nunca se "traga" un error (`catch {}` vacío) ni se reemplaza por un valor inven
 
 - Tailwind + componentes propios mínimos en `components/ui/` (sin librería de componentes
   pesada: cada componente se puede explicar).
-- Pantallas: login · listado con buscador y filtro de tipo · detalle · formulario (crear/editar).
+- Pantallas: login · listado con buscador y filtro de tipo · detalle · formulario (crear/editar) ·
+  Mi cuenta (correo y móviles del usuario, R16).
 - Formularios accesibles: `<label>` en cada campo, errores asociados con `aria-describedby`,
   foco al primer error, funcionan sin JavaScript (Server Actions + `<form>`).
 - Móviles: desplegable de prefijo (`+51`) + número (R5). Fijo: un campo opcional aparte (R14). Avatar con inicial cuando no hay foto (R10).
@@ -160,7 +175,7 @@ Nunca se "traga" un error (`catch {}` vacío) ni se reemplaza por un valor inven
 | `audit` | `npm audit --omit=dev --audit-level=high` | ✅ activo |
 | `migrations` | Postgres 17 de servicio: `prisma migrate deploy` desde cero + `migrate diff --exit-code` (falla si `schema.prisma` cambió sin migración) | ✅ activo |
 | `test` | Vitest: reglas puras (`lib/`, `schema.ts`), hash de contraseñas y servicios con el repositorio simulado | ✅ activo |
-| `integration` | `npm run db:test:reset` (crea la BD de pruebas desde cero y prueba ese script) y Vitest contra ella (`*.int.test.ts`): sesiones (crear, renovar, vencer, logout), contactos (alta, edición, eliminación lógica, auditoría, búsqueda, paginado), índices únicos y `CHECK` de la BD | ✅ activo |
+| `integration` | `npm run db:test:reset` (crea la BD de pruebas desde cero y prueba ese script) y Vitest contra ella (`*.int.test.ts`): sesiones (crear, renovar, vencer, logout), contactos (alta, edición, eliminación lógica, auditoría, búsqueda, paginado), cuenta del usuario (móviles únicos entre usuarios, mínimo con la fila bloqueada, cambio de correo que cierra las demás sesiones), índices únicos y `CHECK` de la BD | ✅ activo |
 | `e2e` | Playwright: login, sesión persistente tras recargar, CRUD, acceso sin sesión bloqueado | ⏳ al final |
 
 Además: `codeql.yml` (análisis estático de seguridad, gratis en repos públicos) y Dependabot

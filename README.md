@@ -28,7 +28,7 @@ hojas de cálculo: sin datos perdidos, sin contactos duplicados y solo para usua
 - [x] Validaciones de contactos (zod, R1–R14) con pruebas unitarias
 - [x] CRUD de contactos con auditoría, búsqueda sin tildes y paginado (+ pruebas de integración)
 - [x] Foto del contacto (R9, R10): subir, reemplazar y quitar; servida solo con sesión
-- [ ] ⏳ "Mi cuenta": cambiar correo y móvil del usuario (R16)
+- [x] "Mi cuenta" (R16): cambiar el correo (con la contraseña actual) y hasta 2 móviles
 - [ ] ⏳ Pruebas end-to-end (Playwright)
 
 ---
@@ -91,6 +91,10 @@ entrada estándar: `echo "$CLAVE" | npm run user:create -- --email … --name �
 `npm run db:seed` crea el usuario de prueba con los datos de `SEED_USER_*`. Es idempotente (si ya
 existe no lo toca) y se niega a correr con `NODE_ENV=production`.
 
+Un usuario empieza sin móvil. Ya con sesión, en **Mi cuenta** (enlace del encabezado) registra hasta
+2 móviles, principal y respaldo (R16). Desde que guarda el primero siempre debe quedarle al menos uno.
+Ahí también cambia su correo: pide la contraseña actual y cierra sus sesiones en otros dispositivos.
+
 ### Comandos de base de datos
 
 | Comando | Qué hace |
@@ -136,7 +140,7 @@ rápido. Detalle completo en [`docs/spec.md`](docs/spec.md#4-reglas-de-negocio).
 | R13 | Tipo obligatorio: Cliente o Proveedor | El caso habla de ambos |
 | R14 | Teléfono fijo opcional (uno), formato peruano: Lima `01` + 7 dígitos, provincias `0` + código 41–84 + 6 dígitos | Muchos proveedores tienen central fija; campo aparte = regla simple |
 | R15 | Restaurar un eliminado solo si ningún contacto activo usa su DNI | R11 libera el DNI; restaurar sin esta regla rompería R3 |
-| R16 | El usuario tiene un solo correo y un móvil opcional, únicos entre usuarios; los cambia en "Mi cuenta". Cambiar el correo pide la contraseña y cierra las demás sesiones | El correo es la credencial de acceso |
+| R16 | El usuario tiene un solo correo y de 0 a 2 móviles, todos únicos entre usuarios; los cambia en "Mi cuenta". Desde que guarda el primer móvil siempre le queda al menos uno. Cambiar el correo pide la contraseña y cierra las demás sesiones | El correo es la credencial de acceso; el segundo móvil sirve de respaldo |
 
 ---
 
@@ -170,6 +174,7 @@ repositorio agregan indirección sin beneficio en un proyecto de este tamaño.
 ```mermaid
 erDiagram
     User ||--o{ Session : tiene
+    User ||--o{ UserPhone : "0..2 móviles"
     User ||--o{ AuditLog : registra
     Contact ||--|{ ContactPhone : "1..5 móviles"
     Contact ||--|{ ContactEmail : "1..5 correos"
@@ -191,6 +196,10 @@ erDiagram
 - `searchName` (nombres + apellidos en minúsculas y sin tildes) lo calcula el servidor: así la
   búsqueda ignora tildes sin extensiones de Postgres ni SQL a mano.
 - El fijo es una columna porque es 0 o 1: la BD garantiza el máximo sin código extra.
+- Los móviles del usuario (R16) también van en una tabla hija y no en dos columnas: así un solo
+  índice único sobre el número impide que dos usuarios compartan móvil. Un `CHECK` de `position`
+  (0 o 1) deja que la BD garantice el máximo de 2; el mínimo lo aplica el servidor con la fila del
+  usuario bloqueada, para que dos cambios simultáneos no lo dejen sin móviles.
 - IDs **UUID v7**: no revelan cuántos registros hay (como sí lo haría 1, 2, 3…) y se ordenan por fecha.
 - La BD es una **segunda barrera** detrás de la validación zod: índice único parcial de DNI
 entre activos (`WHERE "deletedAt" IS NULL`), `CHECK` de formato de DNI y de correos en
@@ -222,11 +231,12 @@ Sesión guardada en la base de datos (sin librería de autenticación, para pode
 | Riesgo                   | Qué hicimos                                                                                                                                                                          |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Contraseñas filtradas    | Hash **argon2id**; mensaje de error genérico al fallar el login; con un correo inexistente se verifica contra un hash falso para que el tiempo de respuesta no lo delate             |
-| Fuerza bruta             | 10 intentos fallidos por email + IP → bloqueo de 15 min (se bloquea la pareja, no la cuenta). La IP sale de `X-Forwarded-For`: en producción hace falta un proxy inverso que la fije |
+| Fuerza bruta             | 10 intentos fallidos por email + IP → bloqueo de 15 min (se bloquea la pareja, no la cuenta). La contraseña que pide "Mi cuenta" para cambiar el correo usa el mismo contador, así una sesión abierta no da intentos extra. La IP sale de `X-Forwarded-For`: en producción hace falta un proxy inverso que la fije |
+| Sesión ajena abierta     | Cambiar el correo (la credencial de acceso) pide la contraseña actual y cierra las demás sesiones del usuario                                                                       |
 | Páginas sin protección   | La sesión se valida en el servidor en cada página y acción (el `proxy` de Next es solo un primer filtro)                                                                             |
 | Archivos maliciosos      | Tipo por *magic bytes*, límite de tamaño, re-codificación, nombre aleatorio, guardados **fuera de** `public/` y servidos solo con sesión                                             |
 | Datos personales         | Fotos privadas, DNI enmascarado en el listado, nada de datos personales en logs                                                                                                      |
-| Uso abusivo              | 30 escrituras por minuto por usuario                                                                                                                                                 |
+| Uso abusivo              | 30 escrituras por minuto por usuario (contactos, fotos y cambios en "Mi cuenta")                                                                                                     |
 | Claves en el repo        | `.env` ignorado, `.env.example` sin valores reales, gitleaks en CI sobre todo el historial                                                                                           |
 | Dependencias vulnerables | `npm audit` en CI, Dependabot, CodeQL                                                                                                                                                |
 
@@ -268,6 +278,8 @@ antes del commit.
 | Registrar con `console.error` que no se pudo borrar una foto vieja | **Corregido por ESLint** (`no-console`): en vez de desactivar la regla, se creó `server/log.ts`, que solo acepta un nombre de evento y campos de texto (la clave UUID y el código de error), nunca objetos con datos personales. |
 | Tomar el campo de foto vacío solo como archivo vacío | **Ampliado tras el recorrido de punta a punta**: el navegador envía `filename=""` (llega como archivo vacío), pero `fetch` de Node omite el nombre y llega como texto `""`, que se rechazaba. Las dos formas significan "sin foto"; se probó también con un cuerpo multipart armado como lo envía un navegador. |
 | Dejar el límite de cuerpo de las Server Actions por defecto | **Corregido**: es 1 MB y cortaba fotos válidas de hasta 2 MB. Se fija en `next.config.ts` a partir de la misma constante de R9 (`PHOTO_MAX_BYTES` + margen para el texto). |
+| Un solo móvil opcional para el usuario, en la columna `User.mobilePhone` (R16) | **Cambiado al implementarlo**: ante la pregunta de si se podía quitar el móvil, la regla pasó a hasta 2 móviles (principal y respaldo) y, desde el primero, siempre al menos uno. Se escribió primero en la spec y el modelo pasó a una tabla hija, porque con dos columnas la BD no puede impedir que dos usuarios compartan un número. |
+| Nombre de la migración con la hora del sistema (lo que hace `prisma migrate dev`) | **Corregido**: la migración anterior tiene una fecha adelantada, así que la nueva habría quedado ordenada **antes** que ella. Se creó con `--create-only` y se le dio un nombre posterior antes de aplicarla. |
 | Responder 404 a un contacto eliminado | **Aceptado como límite de Next**: la página se transmite dentro de `<Suspense>` (obligatorio con Cache Components), así que el estado ya salió como 200. Next muestra "No encontrado" y agrega `noindex`, como dice su documentación. Se verificó que no se filtra ningún dato del contacto. |
 
 ### Cómo verifiqué lo que generó
@@ -338,6 +350,20 @@ sin sesión o con cookie inventada no se entrega, no es accesible por rutas púb
 rechazos (texto con `.jpg`, SVG como PNG, 2 MB + 1, bomba) sin dejar archivos, reemplazar borra el
 archivo anterior, editar solo texto la conserva (también con un cuerpo como el de un navegador),
 quitar, y eliminar el contacto deja de servirla.
+- **Mi cuenta, reglas y BD**: pruebas unitarias del esquema (máximo 2, mismo número dos veces,
+formato R5), de la regla del mínimo y del servicio (contraseña incorrecta, bloqueo compartido con
+el login, otra IP con su propio contador, correo igual al actual). De integración: el `CHECK` y los
+índices únicos de `user_phones`, cambio de correo que cierra solo las demás sesiones, correo y
+móvil de otro usuario, carreras (gana exactamente uno) y cambios simultáneos del mismo usuario. Se
+quitó a propósito el bloqueo de la fila del usuario y la prueba de cambios simultáneos falló
+(chocaban por la posición): la prueba sí vigila ese bloqueo.
+- **Mi cuenta, de punta a punta**: 16 comprobaciones contra `next start` sobre la BD de pruebas
+(script fuera del repo, formularios sin JavaScript): sin sesión redirige, guardar un móvil, vaciar
+los dos (`MOVIL_REQUERIDO`), vaciar el principal deja al respaldo como principal, número repetido,
+contraseña incorrecta, y cambio de correo que deja abierta la sesión actual y cierra la otra
+(confirmado en la BD: queda una sola sesión). Con una cookie que ya no es válida, la página responde
+200 con el armazón y redirige a `/login` dentro del stream, sin mostrar datos (igual que `/contacts`,
+por el prerender parcial).
 - ⏳ Pruebas e2e en navegador (Playwright).
 
 ---

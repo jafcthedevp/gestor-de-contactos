@@ -125,7 +125,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run db:test:reset
-      # Sesiones (crear, renovar, vencer, logout), índice único de usuarios, CHECK de la BD.
+      # Sesiones (crear, renovar, vencer, logout), índice único de usuarios, CHECK de la BD,
+      # contactos y la cuenta del usuario (R16: móviles únicos, mínimo, cambio de correo).
       - run: npm run test:integration
 
   secrets:
