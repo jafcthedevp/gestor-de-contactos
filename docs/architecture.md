@@ -77,7 +77,9 @@ src/
 ├── server/                     # transversal, solo servidor (import 'server-only')
 │   ├── db.ts                   # PrismaClient único
 │   ├── env.ts                  # variables de entorno validadas con zod
-│   ├── session.ts              # crear/validar/renovar/borrar sesión, requireUser()
+│   ├── session.ts              # cookie + requireUser()/getCurrentUser() (usa Next)
+│   ├── session-store.ts        # sesiones en la BD: crear, validar, renovar, borrar (sin Next)
+│   ├── session-config.ts       # duración y cookie desde env.ts (lo usa también el proxy)
 │   ├── password.ts             # argon2id
 │   ├── rate-limit.ts
 │   ├── storage.ts              # guardar/leer/borrar fotos en STORAGE_DIR
@@ -86,6 +88,11 @@ src/
 ├── lib/                        # puro: sin BD, sin Next, 100 % testeable
 │   ├── result.ts               # Result<T, E>
 │   ├── user-fields.ts          # correo, contraseña y nombre de usuario (spec §6)
+│   ├── session-token.ts        # token aleatorio y su hash SHA-256
+│   ├── session-policy.ts       # vencida / renovar / válida (reloj inyectado)
+│   ├── session-cookie.ts       # nombre (__Host- en producción) y opciones de la cookie
+│   ├── failure-limiter.ts      # intentos fallidos por clave (reloj inyectado)
+│   ├── client-ip.ts            # IP desde X-Forwarded-For
 │   ├── errors.ts               # códigos de error de dominio
 │   ├── peru-phone.ts           # R5
 │   ├── dni.ts                  # R2, enmascarado
@@ -142,7 +149,7 @@ Nunca se "traga" un error (`catch {}` vacío) ni se reemplaza por un valor inven
 | `audit` | `npm audit --omit=dev --audit-level=high` | ✅ activo |
 | `migrations` | Postgres 17 de servicio: `prisma migrate deploy` desde cero + `migrate diff --exit-code` (falla si `schema.prisma` cambió sin migración) | ✅ activo |
 | `test` | Vitest: reglas puras (`lib/`, `schema.ts`), hash de contraseñas y servicios con el repositorio simulado | ✅ activo |
-| `integration` | Vitest contra el Postgres de servicio: índice único de DNI, repositorios | ⏳ se agrega con los repositorios |
+| `integration` | Vitest contra el Postgres de servicio (`*.int.test.ts`): sesiones (crear, renovar, vencer, logout), índices únicos y `CHECK` de la BD | ✅ activo |
 | `e2e` | Playwright: login, sesión persistente tras recargar, CRUD, acceso sin sesión bloqueado | ⏳ al final |
 
 Además: `codeql.yml` (análisis estático de seguridad, gratis en repos públicos) y Dependabot

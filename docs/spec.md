@@ -95,15 +95,27 @@ La normalización del texto es una función pura con sus pruebas, la misma que c
 token y en la BD **solo su hash SHA-256** (si se filtra la BD, no se pueden secuestrar sesiones).
 - Cookie `HttpOnly`, `Secure` (en producción), `SameSite=Lax`, `Path=/`, con `Max-Age` de 30 días
 → sobrevive a recargas y a cerrar el navegador. Expiración deslizante: si quedan < 15 días, se renueva.
+  En producción la cookie lleva el prefijo `__Host-` (el navegador exige `Secure`, `Path=/` y sin `Domain`).
+- La vigencia real la decide la BD: al validar, si quedan < 15 días se extiende `expiresAt` otros 30.
+- Un Server Component no puede escribir cookies (`node_modules/next/dist/docs/app/api-reference/functions/cookies.md`:
+  *"Setting cookies is not supported during Server Component rendering"*), así que `src/proxy.ts`
+  vuelve a emitir la cookie con `Max-Age = SESSION_TTL_DAYS` en cada navegación GET que ya traiga
+  la cookie, excluyendo los assets estáticos. Usa las mismas opciones que el login
+  (`activeSessionCookieOptions()`, un solo módulo: `src/server/session-config.ts`). Así la cookie
+  nunca vence antes que la sesión; si dura más, no importa, porque la BD la rechaza.
+  No se toca en POST: ahí corren las Server Actions y el logout borra la cookie en esa misma respuesta.
+- Una sesión vencida se borra al detectarla; al iniciar sesión se borran las vencidas de ese usuario.
 - Logout borra la fila de la sesión y la cookie.
 - Todas las rutas excepto `/login` exigen sesión válida, verificada en el servidor (no solo en un middleware).
+- Login: si el correo no existe se verifica la contraseña contra un hash falso, para que el tiempo
+  de respuesta no revele qué correos existen.
 
 ## 7. Seguridad (lista de amenazas)
 
 | Amenaza                        | Mitigación                                                                                                                                                    |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Robo de contraseñas            | argon2id; mensaje de error genérico ("credenciales inválidas").                                                                                               |
-| Fuerza bruta                   | **10 intentos fallidos** de un mismo email desde una misma IP → esa pareja queda bloqueada **15 minutos**. Se bloquea la pareja email+IP, **no la cuenta** (si no, un atacante podría dejar sin acceso al usuario real). Un login correcto reinicia el contador. Mensaje genérico ("Demasiados intentos, espera unos minutos") que no revela si el email existe. Valores en variables de entorno. |
+| Fuerza bruta                   | **10 intentos fallidos** de un mismo email desde una misma IP → esa pareja queda bloqueada **15 minutos**. Se bloquea la pareja email+IP, **no la cuenta** (si no, un atacante podría dejar sin acceso al usuario real). Un login correcto reinicia el contador. Mensaje genérico ("Demasiados intentos, espera unos minutos") que no revela si el email existe. Valores en variables de entorno. La IP sale de `X-Forwarded-For` (último valor): en producción la app debe ir detrás de un proxy inverso que fije esa cabecera, porque si recibe peticiones directas el cliente puede inventarla. |
 | Acceso sin login               | Verificación de sesión en cada página y en cada acción del servidor.                                                                                          |
 | CSRF                           | `SameSite=Lax` + chequeo de `Origin` que hace Next.js en Server Actions.                                                                                      |
 | XSS                            | React escapa por defecto; prohibido `dangerouslySetInnerHTML`; cabeceras de seguridad (CSP).                                                                  |

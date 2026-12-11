@@ -1,7 +1,7 @@
 # Gestor de contactos
 
-[![CI](https://github.com/jafcthedevp/gestor-de-contactos/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/jafcthedevp/gestor-de-contactos/actions/workflows/ci.yml)
-[![CodeQL](https://github.com/jafcthedevp/gestor-de-contactos/actions/workflows/codeql.yml/badge.svg?branch=master)](https://github.com/jafcthedevp/gestor-de-contactos/actions/workflows/codeql.yml)
+![CI](https://github.com/jafcthedevp/gestor-de-contactos/actions/workflows/ci.yml/badge.svg?branch=master)
+![CodeQL](https://github.com/jafcthedevp/gestor-de-contactos/actions/workflows/codeql.yml/badge.svg?branch=master)
 
 Sistema web para que una pequeña empresa gestione sus **clientes y proveedores** en lugar de
 hojas de cálculo: sin datos perdidos, sin contactos duplicados y solo para usuarios autorizados.
@@ -24,7 +24,7 @@ hojas de cálculo: sin datos perdidos, sin contactos duplicados y solo para usua
 - [x] CI en GitHub Actions (lint, tipos, build, secretos, dependencias, CodeQL)
 - [x] Base de datos: PostgreSQL 17 en Docker + Prisma 7 + migración inicial (con índice parcial de DNI)
 - [x] Usuarios: contraseñas con argon2id, script de creación y usuario de prueba (+ Vitest en CI)
-- [ ] ⏳ Login con sesión persistente y logout
+- [x] Login con sesión persistente, logout y límite de intentos (+ pruebas de integración en CI)
 - [ ] ⏳ Validaciones (zod) con pruebas unitarias
 - [ ] ⏳ CRUD de contactos con foto
 - [ ] ⏳ Búsqueda y paginado
@@ -98,6 +98,7 @@ existe no lo toca) y se niega a correr con `NODE_ENV=production`.
 | `npm run lint` | ESLint sin advertencias permitidas |
 | `npm run typecheck` | Genera tipos de rutas de Next y ejecuta `tsc --noEmit` |
 | `npm test` | Pruebas unitarias (Vitest) |
+| `npm run test:integration` | Pruebas contra Postgres (necesita la BD levantada y migrada) |
 | `npm run check` | Los tres anteriores (lo mismo que exige el CI) |
 | `npm run build` | Build de producción |
 
@@ -177,10 +178,10 @@ erDiagram
 - El fijo es una columna porque es 0 o 1: la BD garantiza el máximo sin código extra.
 - IDs **UUID v7**: no revelan cuántos registros hay (como sí lo haría 1, 2, 3…) y se ordenan por fecha.
 - La BD es una **segunda barrera** detrás de la validación zod: índice único parcial de DNI
-  entre activos (`WHERE "deletedAt" IS NULL`), `CHECK` de formato de DNI y de correos en
-  minúsculas, y `UNIQUE (contacto, teléfono)` / `(contacto, correo)`. Prisma no expresa
-  índices parciales ni `CHECK`, así que viven en SQL dentro de la
-  [migración inicial](prisma/migrations).
+entre activos (`WHERE "deletedAt" IS NULL`), `CHECK` de formato de DNI y de correos en
+minúsculas, y `UNIQUE (contacto, teléfono)` / `(contacto, correo)`. Prisma no expresa
+índices parciales ni `CHECK`, así que viven en SQL dentro de la
+[migración inicial](prisma/migrations).
 
 ### Sesión persistente
 
@@ -188,23 +189,31 @@ Sesión guardada en la base de datos (sin librería de autenticación, para pode
 
 1. Al iniciar sesión se genera un token aleatorio de 32 bytes.
 2. El navegador recibe el token en una cookie `HttpOnly`, `SameSite=Lax`, `Secure` en producción,
+
    con duración de **30 días** → sobrevive a recargas y a cerrar el navegador.
 3. La BD guarda **solo el hash SHA-256** del token: si se filtra la BD, no se pueden robar sesiones.
-4. Expiración deslizante: si quedan menos de 15 días, se renueva al usarla.
+4. Expiración deslizante: si quedan menos de 15 días, se renueva al usarla. La BD decide la
+
+   vigencia; como Next no deja escribir cookies al renderizar una página, el `proxy` renueva el
+    `Max-Age` de la cookie en cada navegación (la cookie nunca vence antes que la sesión).
 5. Cerrar sesión borra la fila y la cookie.
+6. En producción la cookie se llama `__Host-sesion`: el navegador exige `Secure` y `Path=/`.
+7. La barrera real es `requireUser()`, que consulta la BD. El `proxy` solo redirige a `/login`
+
+   cuando no hay cookie, sin consultar la BD (corre en cada petición, incluidos los prefetch).
 
 ### Seguridad
 
-| Riesgo | Qué hicimos |
-| --- | --- |
-| Contraseñas filtradas | Hash **argon2id**; mensaje de error genérico al fallar el login |
-| Fuerza bruta | 10 intentos fallidos por email + IP → bloqueo de 15 min (se bloquea la pareja, no la cuenta) |
-| Páginas sin protección | La sesión se valida en el servidor en cada página y acción (el `proxy` de Next es solo un primer filtro) |
-| Archivos maliciosos | Tipo por *magic bytes*, límite de tamaño, re-codificación, nombre aleatorio, guardados **fuera de `public/`** y servidos solo con sesión |
-| Datos personales | Fotos privadas, DNI enmascarado en el listado, nada de datos personales en logs |
-| Uso abusivo | 30 escrituras por minuto por usuario |
-| Claves en el repo | `.env` ignorado, `.env.example` sin valores reales, gitleaks en CI sobre todo el historial |
-| Dependencias vulnerables | `npm audit` en CI, Dependabot, CodeQL |
+| Riesgo                   | Qué hicimos                                                                                                                                                                          |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Contraseñas filtradas    | Hash **argon2id**; mensaje de error genérico al fallar el login; con un correo inexistente se verifica contra un hash falso para que el tiempo de respuesta no lo delate             |
+| Fuerza bruta             | 10 intentos fallidos por email + IP → bloqueo de 15 min (se bloquea la pareja, no la cuenta). La IP sale de `X-Forwarded-For`: en producción hace falta un proxy inverso que la fije |
+| Páginas sin protección   | La sesión se valida en el servidor en cada página y acción (el `proxy` de Next es solo un primer filtro)                                                                             |
+| Archivos maliciosos      | Tipo por *magic bytes*, límite de tamaño, re-codificación, nombre aleatorio, guardados **fuera de** `public/` y servidos solo con sesión                                             |
+| Datos personales         | Fotos privadas, DNI enmascarado en el listado, nada de datos personales en logs                                                                                                      |
+| Uso abusivo              | 30 escrituras por minuto por usuario                                                                                                                                                 |
+| Claves en el repo        | `.env` ignorado, `.env.example` sin valores reales, gitleaks en CI sobre todo el historial                                                                                           |
+| Dependencias vulnerables | `npm audit` en CI, Dependabot, CodeQL                                                                                                                                                |
 
 ---
 
@@ -219,47 +228,62 @@ antes del commit.
 
 ### Qué propuso la IA que corregí o descarté
 
-| Propuesta | Qué pasó |
-| --- | --- |
-| `create-next-app` generó un `.gitignore` con `.env*` | **Corregido**: también ignoraba `.env.example`, que debe subirse. Se agregó la excepción y se verificó con `git check-ignore`. |
-| Foto obligatoria al crear el contacto (R10) | **Cambiado**: foto opcional con avatar de inicial, para no bloquear el alta. |
-| Teléfono en un solo campo, aceptando `+51`/`51` dentro del número (R5) | **Cambiado**: el prefijo va en un desplegable y el número nunca se re-interpreta; el fijo pasó a un campo propio (R14). Elimina la ambigüedad de si el número ya trae el código de país. |
-| Usar NextAuth / arquitectura hexagonal completa | **Descartado**: ocultan o complican justo lo que hay que poder explicar. |
-| Instalar Prisma con `npm install prisma` | **Corregido**: el tag `latest` de npm apuntaba a `8.0.0-rc.42`, una versión candidata. Se fijó la última estable, **7.10.1**. |
-| `prisma init` generó `url: process.env["DATABASE_URL"]` | **Corregido**: con la variable vacía pasaba en silencio. Se usa `env("DATABASE_URL")`, que falla con un mensaje claro (lo que recomienda la propia documentación de v7). |
-| `prisma init` agregó ~80 archivos de "skills" para agentes (`.agents/skills/`) | **Descartado**: se ejecutó `init` en una carpeta temporal y solo se copió lo necesario. No se meten instrucciones de terceros en lo que lee el agente; se usaron solo como documentación de la versión instalada. |
-| Generar el cliente de Prisma en `postinstall` | **Ajustado**: se comprobó que, sin `DATABASE_URL`, `npm ci` falla. En lugar de relajar la config, el CI define la URL de su BD efímera. |
+| Propuesta                                                                                                      | Qué pasó                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| -------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `create-next-app` generó un `.gitignore` con `.env*`                                                           | **Corregido**: también ignoraba `.env.example`, que debe subirse. Se agregó la excepción y se verificó con `git check-ignore`.                                                                                                                                                                                                                                                                                                                                                                       |
+| Foto obligatoria al crear el contacto (R10)                                                                    | **Cambiado**: foto opcional con avatar de inicial, para no bloquear el alta.                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Teléfono en un solo campo, aceptando `+51`/`51` dentro del número (R5)                                         | **Cambiado**: el prefijo va en un desplegable y el número nunca se re-interpreta; el fijo pasó a un campo propio (R14). Elimina la ambigüedad de si el número ya trae el código de país.                                                                                                                                                                                                                                                                                                             |
+| Usar NextAuth / arquitectura hexagonal completa                                                                | **Descartado**: ocultan o complican justo lo que hay que poder explicar.                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| Instalar Prisma con `npm install prisma`                                                                       | **Corregido**: el tag `latest` de npm apuntaba a `8.0.0-rc.42`, una versión candidata. Se fijó la última estable, **7.10.1**.                                                                                                                                                                                                                                                                                                                                                                        |
+| `prisma init` generó `url: process.env["DATABASE_URL"]`                                                        | **Corregido**: con la variable vacía pasaba en silencio. Se usa `env("DATABASE_URL")`, que falla con un mensaje claro (lo que recomienda la propia documentación de v7).                                                                                                                                                                                                                                                                                                                             |
+| `prisma init` agregó ~80 archivos de "skills" para agentes (`.agents/skills/`)                                 | **Descartado**: se ejecutó `init` en una carpeta temporal y solo se copió lo necesario. No se meten instrucciones de terceros en lo que lee el agente; se usaron solo como documentación de la versión instalada.                                                                                                                                                                                                                                                                                    |
+| Generar el cliente de Prisma en `postinstall`                                                                  | **Ajustado**: se comprobó que, sin `DATABASE_URL`, `npm ci` falla. En lugar de relajar la config, el CI define la URL de su BD efímera.                                                                                                                                                                                                                                                                                                                                                              |
 | `npm audit fix --force` ante un ReDoS en `effect` (GHSA-7589-6fvf-x4pw, alta), dependencia de la CLI de Prisma | **Descartado**: bajaba Prisma de 7.10.1 a 6.12.0 (cambio incompatible). Se analizó: `@prisma/config` fija `effect@3.20.0`; el parche es 3.22.1 (mismo major); el runtime (`@prisma/client`, `adapter-pg`) no importa `effect`. Se agregó `"overrides": { "effect": "3.22.6" }` en `package.json` y se verificó que `validate`, `generate`, `migrate deploy` sobre una BD vacía y `migrate diff` siguen funcionando. **Quitar el override** cuando Prisma publique una versión con `effect` ≥ 3.22.1. |
-| Escaneo de secretos con `gitleaks-action` en el CI | **Corregido tras fallar en el primer push**: la action escanea `primer_commit^..último` y el commit raíz no tiene padre, así que abortó sin escanear nada (0 bytes). Además, en pushes normales no revisa todo el historial. Se reemplazó por el binario de gitleaks con versión y checksum fijados, ejecutado sobre todo el historial. Se verificó en local: historial limpio, y un token falso en un repo temporal **sí** es detectado. |
-| Mostrar `error.message` cuando un script falla | **Ajustado**: los errores de consulta de Prisma pueden incluir los valores de la fila (correo, DNI). Los scripts muestran solo el código del error (`describeError`). Se probó con la BD apagada: `Error de base de datos (ECONNREFUSED)`. |
-| `vitest.config.ts` con sintaxis ESM | **Corregido**: Vite advertía que lo cargaba como CommonJS (el proyecto no es `"type": "module"`). Se renombró a `.mts` en vez de silenciar el aviso. |
+| Escaneo de secretos con `gitleaks-action` en el CI                                                             | **Corregido tras fallar en el primer push**: la action escanea `primer_commit^..último` y el commit raíz no tiene padre, así que abortó sin escanear nada (0 bytes). Además, en pushes normales no revisa todo el historial. Se reemplazó por el binario de gitleaks con versión y checksum fijados, ejecutado sobre todo el historial. Se verificó en local: historial limpio, y un token falso en un repo temporal **sí** es detectado.                                                            |
+| Mostrar `error.message` cuando un script falla                                                                 | **Ajustado**: los errores de consulta de Prisma pueden incluir los valores de la fila (correo, DNI). Los scripts muestran solo el código del error (`describeError`). Se probó con la BD apagada: `Error de base de datos (ECONNREFUSED)`.                                                                                                                                                                                                                                                           |
+| `vitest.config.ts` con sintaxis ESM                                                                            | **Corregido**: Vite advertía que lo cargaba como CommonJS (el proyecto no es `"type": "module"`). Se renombró a `.mts` en vez de silenciar el aviso.                                                                                                                                                                                                                                                                                                                                                 |
+| `new Date()` al validar la sesión dentro de un componente                                                      | **Corregido tras verlo en el log de** `next start`: con *Partial Prefetching*, `cookies()` puede resolverse durante un pre-render y Next marca la lectura de la hora. Se agregó `await io()` (lo que indica la documentación de la versión instalada), que además garantiza que la sesión se valide siempre en la petición real y nunca en un prefetch.                                                                                                                                              |
+| Tomar la IP del cliente de `X-Forwarded-For` sin más                                                           | **Ajustado tras leer el código de Next**: Next solo pone la IP del socket si la cabecera no viene (`??=`), así que un cliente directo puede inventarla. Se toma el último valor (el que agrega un proxy inverso) y la limitación quedó escrita en la spec (§7) y en Seguridad.                                                                                                                                                                                                                       |
+| Renovar la cookie de sesión dentro de `requireUser()`                                                          | **Descartado**: Next no permite escribir cookies mientras renderiza una página. La BD renueva la vigencia y el `proxy` renueva el `Max-Age` de la cookie solo en GET (en POST correría antes del logout y podría pisar el borrado de la cookie).                                                                                                                                                                                                                                                     |
 
 ### Cómo verifiqué lo que generó
 
 - **Documentación de la versión instalada**: Next 16 cambió APIs (p. ej. `middleware` → `proxy`).
-  El agente consultó la documentación incluida en `node_modules/next/dist/docs/` en lugar de su memoria.
+El agente consultó la documentación incluida en `node_modules/next/dist/docs/` en lugar de su memoria.
 - **Pruebas en negativo de las herramientas**: no basta con que el lint pase. Se creó un archivo
-  temporal que rompía a propósito cada regla (`any`, `catch {}` vacío, `console.log`, `!`,
-  `@ts-ignore`, `==`, `dangerouslySetInnerHTML`, índice sin comprobar) y se confirmó que
-  ESLint y TypeScript marcaban cada uno.
+temporal que rompía a propósito cada regla (`any`, `catch {}` vacío, `console.log`, `!`,
+`@ts-ignore`, `==`, `dangerouslySetInnerHTML`, índice sin comprobar) y se confirmó que
+ESLint y TypeScript marcaban cada uno.
 - **Restricciones de la BD probadas con SQL real** (en una transacción revertida): un DNI activo
-  duplicado, un DNI con letras, un correo en mayúsculas y un teléfono repetido son rechazados;
-  tras eliminar (soft delete) un contacto, su DNI se puede volver a usar.
+duplicado, un DNI con letras, un correo en mayúsculas y un teléfono repetido son rechazados;
+tras eliminar (soft delete) un contacto, su DNI se puede volver a usar.
 - **Que Prisma no rompa lo hecho a mano**: Prisma no conoce el índice parcial, así que podría
-  intentar borrarlo en la siguiente migración. Se generó una migración de prueba sin cambios
-  y salió vacía.
+intentar borrarlo en la siguiente migración. Se generó una migración de prueba sin cambios
+y salió vacía.
 - **Runtime, no solo compilación**: un script temporal comprobó que la app conecta, que con una
-  `DATABASE_URL` inválida no arranca (y el error no muestra el valor) y que importar la BD
-  desde un componente cliente falla por `server-only`.
+`DATABASE_URL` inválida no arranca (y el error no muestra el valor) y que importar la BD
+desde un componente cliente falla por `server-only`.
 - **CI**: lint, tipos, pruebas unitarias, build, escaneo de secretos, auditoría de dependencias y migraciones
-  aplicadas desde cero sobre un Postgres limpio, con verificación de que `schema.prisma` no
-  cambió sin su migración. Los workflows se validan en local con `actionlint`.
+aplicadas desde cero sobre un Postgres limpio, con verificación de que `schema.prisma` no
+cambió sin su migración. Los workflows se validan en local con `actionlint`.
 - **Usuarios**: pruebas unitarias del formato de correo, límites de la contraseña (9/10 y
-  128/129 caracteres, sin recortar espacios), hash argon2id con sal distinta en cada llamada, y
-  que el servicio nunca pasa la contraseña en claro al repositorio. Los scripts se probaron a mano
-  en cada camino: alta, correo duplicado, datos inválidos, sin argumentos, sin contraseña, BD
-  apagada, seed repetido (no duplica) y seed con `NODE_ENV=production` (se niega).
-- ⏳ Pruebas de integración contra Postgres y e2e.
+128/129 caracteres, sin recortar espacios), hash argon2id con sal distinta en cada llamada, y
+que el servicio nunca pasa la contraseña en claro al repositorio. Los scripts se probaron a mano
+en cada camino: alta, correo duplicado, datos inválidos, sin argumentos, sin contraseña, BD
+apagada, seed repetido (no duplica) y seed con `NODE_ENV=production` (se niega).
+- **Login y sesión**: 17 comprobaciones contra `next start` con formularios sin JavaScript
+(script fuera del repo): login correcto (303 + cookie `__Host-sesion` `HttpOnly`/`Secure`/
+`SameSite=Lax`/30 días), página protegida, sesión que sobrevive a peticiones nuevas, `/login`
+con sesión redirige, credenciales incorrectas y correo inexistente con el mismo mensaje, 10
+fallos bloquean (incluso con la contraseña correcta) pero otra IP entra, POST desde otro
+`Origin` rechazado, logout (cookie con `Max-Age=0`) y la cookie vieja ya no sirve. Tiempo de
+respuesta con correo existente vs inexistente: 216 ms vs 204 ms (mediana de 8).
+- **Pruebas de integración contra Postgres** (`npm run test:integration`): crear, validar,
+renovar y vencer sesiones; logout; cascada al borrar usuario; correo duplicado y carrera de 5
+altas simultáneas (gana exactamente una); `CHECK` de minúsculas. Se comprobó que **fallan con la
+BD apagada** (una prueba aceptaba cualquier error y pasaba igual: se corrigió para exigir el
+constraint exacto).
+- ⏳ Pruebas e2e en navegador (Playwright).
 
 ---
 
@@ -272,4 +296,5 @@ antes del commit.
 - Restaurar contactos eliminados desde la interfaz (la regla ya está definida en R15; falta la pantalla).
 - Más países en el desplegable de prefijos, cada uno con sus reglas de número.
 - Rate limit en un almacén compartido (Redis) si la app corre en más de una instancia.
+- "Cerrar sesión en todos los dispositivos" (las sesiones ya están en la BD por usuario).
 - Importar contactos desde las hojas de cálculo existentes, con detección de duplicados por DNI.
