@@ -18,7 +18,7 @@ src/proxy.ts ─────────── chequeo optimista: sin cookie →
 app/ (página o Server Action)
    │  1. requireUser()        ← valida la sesión contra la BD (barrera real)
    │  2. rateLimit(user)      ← solo en escrituras
-   │  3. schema.parse(input)  ← zod, reglas R1–R13
+   │  3. schema.parse(input)  ← zod, reglas R1–R14
    ▼
 features/<x>/service.ts ──── casos de uso: reglas que necesitan BD (DNI duplicado,
    │                         auditoría, foto) — devuelve Result<T>
@@ -51,29 +51,33 @@ PostgreSQL (restricciones: UNIQUE parcial de DNI, FKs, NOT NULL)
 ```
 src/
 ├── app/                        # Rutas. Delgado: arma la página y llama a features/
-│   ├── (auth)/login/
-│   ├── (app)/contacts/         # listado, [id], new, [id]/edit
-│   ├── api/photos/[key]/       # sirve fotos SOLO con sesión
-│   ├── error.tsx               # error inesperado → mensaje genérico
+│   ├── login/
+│   ├── (app)/                  # pantallas con sesión: encabezado común (no es la barrera)
+│   │   └── contacts/           # listado, new, [id], [id]/edit
+│   ├── api/photos/[key]/       # ⏳ sirve fotos SOLO con sesión (etapa de foto)
+│   ├── page.tsx                # / → /contacts
+│   ├── not-found.tsx
+│   ├── error.tsx               # error inesperado → mensaje genérico con id de referencia
 │   └── layout.tsx
 ├── features/
 │   ├── auth/
 │   │   ├── actions.ts          # login / logout (Server Actions)
-│   │   ├── service.ts
-│   │   ├── schema.ts
+│   │   ├── service.ts · schema.ts · repository.ts
 │   │   └── components/
 │   ├── users/                  # alta de usuarios (la usan el script y el seed)
 │   │   ├── schema.ts · service.ts · repository.ts · dto.ts
 │   │   └── *.test.ts
 │   └── contacts/
-│       ├── actions.ts          # create / update / delete
-│       ├── queries.ts          # lecturas para Server Components (list, getById)
-│       ├── service.ts
-│       ├── repository.ts
-│       ├── schema.ts           # zod: R1–R10, R13  (puro, usable en cliente)
-│       ├── dto.ts              # tipos que salen hacia la UI
+│       ├── actions.ts          # crear / editar / eliminar (requireUser → límite → servicio)
+│       ├── queries.ts          # lecturas para Server Components (requireUser → servicio)
+│       ├── service.ts          # zod + searchName + llamadas al repositorio → Result
+│       ├── repository.ts       # Prisma: transacciones, auditoría (R12), búsqueda (§5)
+│       ├── schema.ts           # zod: R1–R7, R13, R14 (puro, usable en cliente)
+│       ├── form-data.ts        # FormData ↔ entrada del esquema / valores del formulario
+│       ├── audit-diff.ts       # qué cambió (R12), puro
+│       ├── dto.ts · paths.ts
 │       ├── components/
-│       └── *.test.ts
+│       └── *.test.ts · repository.int.test.ts
 ├── server/                     # transversal, solo servidor (import 'server-only')
 │   ├── db.ts                   # PrismaClient único
 │   ├── env.ts                  # variables de entorno validadas con zod
@@ -81,23 +85,24 @@ src/
 │   ├── session-store.ts        # sesiones en la BD: crear, validar, renovar, borrar (sin Next)
 │   ├── session-config.ts       # duración y cookie desde env.ts (lo usa también el proxy)
 │   ├── password.ts             # argon2id
-│   ├── rate-limit.ts
-│   ├── storage.ts              # guardar/leer/borrar fotos en STORAGE_DIR
-│   ├── audit.ts                # AuditLog (R12)
-│   └── logger.ts
+│   ├── rate-limit.ts           # login (email+IP) y escrituras por usuario (spec §7)
+│   ├── prisma-errors.ts        # qué índice único se violó (DNI vs. otros)
+│   └── storage.ts              # ⏳ guardar/leer/borrar fotos en STORAGE_DIR
 ├── lib/                        # puro: sin BD, sin Next, 100 % testeable
-│   ├── result.ts               # Result<T, E>
-│   ├── user-fields.ts          # correo, contraseña y nombre de usuario (spec §6)
-│   ├── session-token.ts        # token aleatorio y su hash SHA-256
-│   ├── session-policy.ts       # vencida / renovar / válida (reloj inyectado)
-│   ├── session-cookie.ts       # nombre (__Host- en producción) y opciones de la cookie
-│   ├── failure-limiter.ts      # intentos fallidos por clave (reloj inyectado)
+│   ├── result.ts · field-errors.ts   # Result<T, E> y errores de zod por campo
+│   ├── text.ts                 # espacios, separadores de dígitos, quitar tildes
+│   ├── person-name.ts          # R1
+│   ├── dni.ts                  # R2 y DNI enmascarado
+│   ├── peru-phone.ts           # R5 (móvil) y R14 (fijo), formatos para mostrar
+│   ├── email.ts · user-fields.ts     # correo (R6, spec §6), contraseña y nombre de usuario
+│   ├── contact-search.ts       # searchName y criterios de búsqueda (spec §5)
+│   ├── like-pattern.ts         # escapar % y _ (Prisma no lo hace en `contains`)
+│   ├── session-token.ts · session-policy.ts · session-cookie.ts
+│   ├── failure-limiter.ts      # intentos por clave en una ventana (reloj inyectado)
 │   ├── client-ip.ts            # IP desde X-Forwarded-For
-│   ├── errors.ts               # códigos de error de dominio
-│   ├── peru-phone.ts           # R5
-│   ├── dni.ts                  # R2, enmascarado
-│   └── image-signature.ts      # magic bytes (R9)
-├── components/ui/              # Button, Input, Avatar, etc. (sin lógica de negocio)
+│   ├── format.ts               # fechas en hora de Perú
+│   └── image-signature.ts      # ⏳ magic bytes (R9)
+├── components/ui/              # Button, TextField, Avatar, FormAlert (sin lógica de negocio)
 └── proxy.ts
 prisma/
 ├── schema.prisma
@@ -149,7 +154,7 @@ Nunca se "traga" un error (`catch {}` vacío) ni se reemplaza por un valor inven
 | `audit` | `npm audit --omit=dev --audit-level=high` | ✅ activo |
 | `migrations` | Postgres 17 de servicio: `prisma migrate deploy` desde cero + `migrate diff --exit-code` (falla si `schema.prisma` cambió sin migración) | ✅ activo |
 | `test` | Vitest: reglas puras (`lib/`, `schema.ts`), hash de contraseñas y servicios con el repositorio simulado | ✅ activo |
-| `integration` | Vitest contra el Postgres de servicio (`*.int.test.ts`): sesiones (crear, renovar, vencer, logout), índices únicos y `CHECK` de la BD | ✅ activo |
+| `integration` | Vitest contra el Postgres de servicio (`*.int.test.ts`): sesiones (crear, renovar, vencer, logout), contactos (alta, edición, eliminación lógica, auditoría, búsqueda, paginado), índices únicos y `CHECK` de la BD | ✅ activo |
 | `e2e` | Playwright: login, sesión persistente tras recargar, CRUD, acceso sin sesión bloqueado | ⏳ al final |
 
 Además: `codeql.yml` (análisis estático de seguridad, gratis en repos públicos) y Dependabot

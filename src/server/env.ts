@@ -23,6 +23,9 @@ const envSchema = z
     // Spec §7: fuerza bruta en el login (por email + IP).
     LOGIN_MAX_FAILED_ATTEMPTS: positiveInt,
     LOGIN_LOCKOUT_MINUTES: positiveInt,
+
+    // Spec §7: escrituras (crear/editar/eliminar/subir foto) por minuto y por usuario.
+    WRITE_RATE_LIMIT_PER_MINUTE: positiveInt,
   })
   .refine((env) => env.SESSION_RENEW_THRESHOLD_DAYS < env.SESSION_TTL_DAYS, {
     error: "SESSION_RENEW_THRESHOLD_DAYS debe ser menor que SESSION_TTL_DAYS",

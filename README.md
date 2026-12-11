@@ -11,7 +11,7 @@ hojas de cálculo: sin datos perdidos, sin contactos duplicados y solo para usua
 
 | Documento | Contenido |
 | --- | --- |
-| [`docs/spec.md`](docs/spec.md) | **Fuente de verdad**: reglas de negocio R1–R15, modelo de datos, sesión, amenazas |
+| [`docs/spec.md`](docs/spec.md) | **Fuente de verdad**: reglas de negocio R1–R16, modelo de datos, sesión, amenazas |
 | [`docs/architecture.md`](docs/architecture.md) | Estructura de carpetas, capas, manejo de errores, CI |
 | [`CLAUDE.md`](CLAUDE.md) / [`AGENTS.md`](AGENTS.md) | Instrucciones y reglas con las que trabajó el agente de IA |
 
@@ -25,9 +25,10 @@ hojas de cálculo: sin datos perdidos, sin contactos duplicados y solo para usua
 - [x] Base de datos: PostgreSQL 17 en Docker + Prisma 7 + migración inicial (con índice parcial de DNI)
 - [x] Usuarios: contraseñas con argon2id, script de creación y usuario de prueba (+ Vitest en CI)
 - [x] Login con sesión persistente, logout y límite de intentos (+ pruebas de integración en CI)
-- [ ] ⏳ Validaciones (zod) con pruebas unitarias
-- [ ] ⏳ CRUD de contactos con foto
-- [ ] ⏳ Búsqueda y paginado
+- [x] Validaciones de contactos (zod, R1–R14) con pruebas unitarias
+- [x] CRUD de contactos con auditoría, búsqueda sin tildes y paginado (+ pruebas de integración)
+- [ ] ⏳ Foto del contacto (R9, R10)
+- [ ] ⏳ "Mi cuenta": cambiar correo y móvil del usuario (R16)
 - [ ] ⏳ Pruebas end-to-end (Playwright)
 
 ---
@@ -111,13 +112,13 @@ rápido. Detalle completo en [`docs/spec.md`](docs/spec.md#4-reglas-de-negocio).
 
 | # | Regla | Por qué |
 | --- | --- | --- |
-| R1 | Nombres y apellidos obligatorios, 2–80 caracteres, solo letras (con tildes y ñ), espacios, apóstrofo y guion | Evita basura y duplicados por espacios |
+| R1 | Nombres y apellidos obligatorios, 2–80 caracteres, solo letras (con tildes y ñ), espacios, apóstrofo y guion, sin dos separadores seguidos; se normaliza a NFC | Evita basura y duplicados por espacios |
 | R2 | DNI de exactamente 8 dígitos | Formato del DNI peruano |
 | R3 | **No hay dos contactos activos con el mismo DNI**, garantizado por un índice único en la BD | Es el problema principal (duplicados); validar solo en la app tiene condición de carrera |
 | R4 | De 1 a 5 teléfonos móviles | El caso pide "uno o más"; el tope evita abuso |
 | R5 | Móvil = prefijo de país (desplegable, hoy solo `+51`) + número de 9 dígitos que empieza en 9; se guarda en E.164 | El desplegable elimina la ambigüedad de "¿ya trae el 51?"; E.164 permite detectar repetidos |
 | R6 | De 1 a 5 correos válidos, guardados en minúsculas | Evita duplicados por mayúsculas |
-| R7 | Sin teléfonos ni correos repetidos dentro de un contacto | Datos limpios |
+| R7 | Sin móviles ni correos repetidos dentro de un contacto, comparando ya normalizados (`999 888 777` = `999-888-777`). Entre contactos distintos **sí** se pueden repetir | Datos limpios sin bloquear casos reales (dos personas de un mismo proveedor comparten central) |
 | R8 | Un contacto nunca queda sin medio de contacto (lo garantizan R4 y R6) | Responde a la pregunta del enunciado |
 | R9 | Foto JPEG/PNG/WebP, máx. 2 MB; tipo verificado por *magic bytes*; se re-codifica a WebP sin metadatos | Archivos disfrazados y fuga de GPS/EXIF |
 | R10 | Foto **opcional**; sin foto se muestra un avatar con la inicial | No bloquear el alta por no tener foto |
@@ -126,6 +127,7 @@ rápido. Detalle completo en [`docs/spec.md`](docs/spec.md#4-reglas-de-negocio).
 | R13 | Tipo obligatorio: Cliente o Proveedor | El caso habla de ambos |
 | R14 | Teléfono fijo opcional (uno), formato peruano: Lima `01` + 7 dígitos, provincias `0` + código 41–84 + 6 dígitos | Muchos proveedores tienen central fija; campo aparte = regla simple |
 | R15 | Restaurar un eliminado solo si ningún contacto activo usa su DNI | R11 libera el DNI; restaurar sin esta regla rompería R3 |
+| R16 | El usuario tiene un solo correo y un móvil opcional, únicos entre usuarios; los cambia en "Mi cuenta". Cambiar el correo pide la contraseña y cierra las demás sesiones | El correo es la credencial de acceso |
 
 ---
 
@@ -167,6 +169,7 @@ erDiagram
         string type "CLIENTE | PROVEEDOR"
         string firstNames
         string lastNames
+        string searchName "derivado: sin tildes, para buscar"
         string dni "único entre activos"
         string landlinePhone "opcional, E.164"
         string photoKey "opcional"
@@ -174,7 +177,10 @@ erDiagram
     }
 ```
 
-- Móviles y correos en tablas hijas porque son "uno o más".
+- Móviles y correos en tablas hijas porque son "uno o más", con una columna `position` que guarda
+  el orden en que se escribieron (el primero es el que muestra el listado).
+- `searchName` (nombres + apellidos en minúsculas y sin tildes) lo calcula el servidor: así la
+  búsqueda ignora tildes sin extensiones de Postgres ni SQL a mano.
 - El fijo es una columna porque es 0 o 1: la BD garantiza el máximo sin código extra.
 - IDs **UUID v7**: no revelan cuántos registros hay (como sí lo haría 1, 2, 3…) y se ordenan por fecha.
 - La BD es una **segunda barrera** detrás de la validación zod: índice único parcial de DNI
@@ -245,6 +251,10 @@ antes del commit.
 | `new Date()` al validar la sesión dentro de un componente                                                      | **Corregido tras verlo en el log de** `next start`: con *Partial Prefetching*, `cookies()` puede resolverse durante un pre-render y Next marca la lectura de la hora. Se agregó `await io()` (lo que indica la documentación de la versión instalada), que además garantiza que la sesión se valide siempre en la petición real y nunca en un prefetch.                                                                                                                                              |
 | Tomar la IP del cliente de `X-Forwarded-For` sin más                                                           | **Ajustado tras leer el código de Next**: Next solo pone la IP del socket si la cabecera no viene (`??=`), así que un cliente directo puede inventarla. Se toma el último valor (el que agrega un proxy inverso) y la limitación quedó escrita en la spec (§7) y en Seguridad.                                                                                                                                                                                                                       |
 | Renovar la cookie de sesión dentro de `requireUser()`                                                          | **Descartado**: Next no permite escribir cookies mientras renderiza una página. La BD renueva la vigencia y el `proxy` renueva el `Max-Age` de la cookie solo en GET (en POST correría antes del logout y podría pisar el borrado de la cookie).                                                                                                                                                                                                                                                     |
+| Pruebas que usaban las constantes del código (`MAX_MOBILE_PHONES`) | **Corregido tras una prueba de mutación**: al cambiar a propósito el máximo de móviles de 5 a 6, ninguna prueba falló, porque la prueba leía el mismo número del código. Ahora las pruebas escriben el valor de la spec (5, 80) y fallan si alguien cambia la constante. |
+| Buscar con `contains` de Prisma tal cual | **Corregido tras fallar una prueba de integración**: Prisma no escapa `%` ni `_` en `LIKE`, así que buscar `_` devolvía todos los contactos. Se escapan antes de consultar (`lib/like-pattern.ts`). |
+| Ordenar los móviles y correos por su id | **Corregido**: el id (UUID v7) no garantiza el orden dentro del mismo milisegundo, y el listado muestra el primero. Se agregó la columna `position`. |
+| Responder 404 a un contacto eliminado | **Aceptado como límite de Next**: la página se transmite dentro de `<Suspense>` (obligatorio con Cache Components), así que el estado ya salió como 200. Next muestra "No encontrado" y agrega `noindex`, como dice su documentación. Se verificó que no se filtra ningún dato del contacto. |
 
 ### Cómo verifiqué lo que generó
 
@@ -283,6 +293,17 @@ renovar y vencer sesiones; logout; cascada al borrar usuario; correo duplicado y
 altas simultáneas (gana exactamente una); `CHECK` de minúsculas. Se comprobó que **fallan con la
 BD apagada** (una prueba aceptaba cualquier error y pasaba igual: se corrigió para exigir el
 constraint exacto).
+- **Contactos, reglas**: una prueba unitaria por regla (R1–R7, R13, R14) con casos límite (5/6
+móviles, 80/81 caracteres, `+51` dentro del número, código de área 40/41/84/85, dígitos de ancho
+completo, otros alfabetos). Se rompieron a propósito tres reglas para confirmar que las pruebas fallan.
+- **Contactos, BD**: pruebas de integración de alta, edición (solo audita lo que cambió; sin cambios
+no audita), eliminación lógica que libera el DNI, DNI duplicado al crear y al editar, 5 altas
+simultáneas del mismo DNI (gana exactamente una), búsqueda (tildes, orden de palabras, ñ, correo,
+DNI, móvil, fijo con `0`, comodines) y paginado.
+- **Contactos, de punta a punta**: 38 comprobaciones contra `next start` con formularios sin
+JavaScript (script fuera del repo): errores por campo sin perder lo escrito, alta, detalle,
+duplicado, búsqueda, DNI enmascarado en el listado, edición, eliminación, acceso sin sesión o con
+una cookie inventada (no crea nada) y el límite de 30 escrituras por minuto.
 - ⏳ Pruebas e2e en navegador (Playwright).
 
 ---
@@ -298,3 +319,6 @@ constraint exacto).
 - Rate limit en un almacén compartido (Redis) si la app corre en más de una instancia.
 - "Cerrar sesión en todos los dispositivos" (las sesiones ya están en la BD por usuario).
 - Importar contactos desde las hojas de cálculo existentes, con detección de duplicados por DNI.
+- Índices de texto (`pg_trgm`) si los contactos llegan a decenas de miles: hoy la búsqueda recorre la tabla.
+- Avisar si otra persona editó el contacto mientras lo editabas (hoy gana el último en guardar;
+  la auditoría registra ambos cambios).

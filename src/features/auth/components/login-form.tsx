@@ -2,6 +2,7 @@
 
 import { useActionState } from "react";
 import { Button } from "@/components/ui/button";
+import { FormAlert } from "@/components/ui/form-alert";
 import { TextField } from "@/components/ui/text-field";
 import { loginAction, type LoginFormState } from "../actions";
 
@@ -13,11 +14,7 @@ export function LoginForm() {
 
   return (
     <form action={formAction} className="flex flex-col gap-4" noValidate>
-      {state.message === undefined ? null : (
-        <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-800 dark:bg-red-950 dark:text-red-200">
-          {state.message}
-        </p>
-      )}
+      <FormAlert message={state.message} />
       <TextField
         label="Correo"
         name="email"
