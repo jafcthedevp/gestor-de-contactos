@@ -21,6 +21,16 @@ export const passwordSchema = z
   .min(PASSWORD_MIN_LENGTH, { error: `Mínimo ${PASSWORD_MIN_LENGTH} caracteres` })
   .max(PASSWORD_MAX_LENGTH, { error: `Máximo ${PASSWORD_MAX_LENGTH} caracteres` });
 
+/**
+ * Contraseña que el usuario escribe para demostrar quién es (login, cambio de correo R16): solo no
+ * vacía y con el tope de longitud. El mínimo de 10 es regla de creación (spec §6); repetirlo aquí
+ * no agrega seguridad.
+ */
+export const currentPasswordSchema = z
+  .string({ error: "Escribe tu contraseña" })
+  .min(1, { error: "Escribe tu contraseña" })
+  .max(PASSWORD_MAX_LENGTH, { error: `Máximo ${PASSWORD_MAX_LENGTH} caracteres` });
+
 /** Nombre visible del usuario: se recortan y colapsan espacios. */
 export const userNameSchema = z
   .string()

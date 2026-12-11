@@ -1,6 +1,7 @@
 import "server-only";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
+import { loginAttemptKey } from "@/lib/login-attempt-key";
 import { err, ok, type Result } from "@/lib/result";
 import { hashPassword, verifyPassword } from "@/server/password";
 import { loginLimiter } from "@/server/rate-limit";
@@ -26,10 +27,6 @@ function getDummyHash(): Promise<string> {
   return dummyHash;
 }
 
-function limiterKey(email: string, ip: string): string {
-  return JSON.stringify([email, ip]);
-}
-
 /**
  * Verifica credenciales (spec §6 y §7). No crea la sesión: eso escribe una cookie y le toca a la
  * Server Action. Los fallos cuentan igual exista o no el correo.
@@ -44,7 +41,7 @@ export async function authenticate(
   }
 
   const { email, password } = parsed.data;
-  const key = limiterKey(email, ip);
+  const key = loginAttemptKey(email, ip);
   if (loginLimiter.isBlocked(key)) {
     return err("DEMASIADOS_INTENTOS", LOGIN_MESSAGES.DEMASIADOS_INTENTOS);
   }

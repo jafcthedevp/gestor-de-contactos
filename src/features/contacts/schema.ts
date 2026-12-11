@@ -2,7 +2,9 @@ import { z } from "zod";
 import { dniSchema } from "@/lib/dni";
 import { emailSchema } from "@/lib/email";
 import { personNameSchema } from "@/lib/person-name";
-import { MOBILE_PREFIXES, parseLandline, parseMobileNumber } from "@/lib/peru-phone";
+import { reportDuplicates } from "@/lib/list-duplicates";
+import { mobilePhoneSchema } from "@/lib/mobile-phone-schema";
+import { parseLandline } from "@/lib/peru-phone";
 import { PHOTO_MAX_BYTES, PHOTO_TOO_LARGE_MESSAGE } from "@/lib/photo";
 
 /**
@@ -26,38 +28,6 @@ export const MAX_MOBILE_PHONES = 5;
 /** R6: al menos 1 y máximo 5 correos. */
 export const MIN_EMAILS = 1;
 export const MAX_EMAILS = 5;
-
-/** R5: prefijo del desplegable + número → E.164. */
-const mobilePhoneSchema = z
-  .object({
-    prefix: z.enum(MOBILE_PREFIXES, { error: "Elige un prefijo de la lista" }),
-    number: z.string({ error: "Escribe el número" }),
-  })
-  .transform((phone, ctx) => {
-    const parsed = parseMobileNumber(phone.prefix, phone.number);
-    if (!parsed.ok) {
-      ctx.addIssue({ code: "custom", message: parsed.message, path: ["number"] });
-      return z.NEVER;
-    }
-    return parsed.e164;
-  });
-
-/**
- * R7: dentro del contacto no se repiten valores ya normalizados. El error se marca en la
- * repetición (no en la primera aparición), que es la fila que el usuario debe corregir.
- */
-function reportDuplicates(
-  values: readonly string[],
-  ctx: z.RefinementCtx,
-  pathOf: (index: number) => PropertyKey[],
-  message: string,
-): void {
-  const seen = new Set<string>();
-  values.forEach((value, index) => {
-    if (seen.has(value)) ctx.addIssue({ code: "custom", message, path: pathOf(index) });
-    seen.add(value);
-  });
-}
 
 /** R14: opcional; vacío → sin fijo. */
 const landlineSchema = z
