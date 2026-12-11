@@ -109,6 +109,7 @@ prisma/
 ├── migrations/                 # incluye SQL del índice único parcial de DNI
 └── seed.ts                     # usuario de prueba
 scripts/create-user.ts          # npm run user:create
+scripts/reset-test-db.ts        # npm run db:test:reset (BD de pruebas; salvaguardas en scripts/lib/test-database.ts)
 ```
 
 ### Reglas de dependencia (se hacen cumplir con ESLint + `server-only`)
@@ -154,7 +155,7 @@ Nunca se "traga" un error (`catch {}` vacío) ni se reemplaza por un valor inven
 | `audit` | `npm audit --omit=dev --audit-level=high` | ✅ activo |
 | `migrations` | Postgres 17 de servicio: `prisma migrate deploy` desde cero + `migrate diff --exit-code` (falla si `schema.prisma` cambió sin migración) | ✅ activo |
 | `test` | Vitest: reglas puras (`lib/`, `schema.ts`), hash de contraseñas y servicios con el repositorio simulado | ✅ activo |
-| `integration` | Vitest contra el Postgres de servicio (`*.int.test.ts`): sesiones (crear, renovar, vencer, logout), contactos (alta, edición, eliminación lógica, auditoría, búsqueda, paginado), índices únicos y `CHECK` de la BD | ✅ activo |
+| `integration` | `npm run db:test:reset` (crea la BD de pruebas desde cero y prueba ese script) y Vitest contra ella (`*.int.test.ts`): sesiones (crear, renovar, vencer, logout), contactos (alta, edición, eliminación lógica, auditoría, búsqueda, paginado), índices únicos y `CHECK` de la BD | ✅ activo |
 | `e2e` | Playwright: login, sesión persistente tras recargar, CRUD, acceso sin sesión bloqueado | ⏳ al final |
 
 Además: `codeql.yml` (análisis estático de seguridad, gratis en repos públicos) y Dependabot

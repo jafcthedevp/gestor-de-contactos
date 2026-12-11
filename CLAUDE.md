@@ -84,6 +84,7 @@ herramienta nueva (tests, Prisma, Playwright), agrega su job en el mismo commit.
 docker compose up -d       # PostgreSQL
 npm run dev                # desarrollo
 npm test                   # pruebas unitarias
-npm run test:integration   # pruebas contra Postgres (BD levantada y migrada)
+npm run db:test:reset      # recrea la BD de pruebas (TEST_DATABASE_URL), nunca la de desarrollo
+npm run test:integration   # pruebas contra la BD de pruebas
 npx prisma migrate dev     # migraciones
 ```

@@ -66,6 +66,10 @@ npm run db:seed
 
 # 6. Levantar la app
 npm run dev            # http://localhost:3000
+
+# Opcional: base de pruebas (TEST_DATABASE_URL), para correr las pruebas de integración
+npm run db:test:reset
+npm run test:integration
 ```
 
 ### Usuarios
@@ -89,6 +93,7 @@ existe no lo toca) y se niega a correr con `NODE_ENV=production`.
 | --- | --- |
 | `npm run db:deploy` | Aplica las migraciones pendientes (no crea migraciones nuevas) |
 | `npm run db:migrate` | Desarrollo: crea una migración a partir de cambios en `schema.prisma` y la aplica |
+| `npm run db:test:reset` | Borra y vuelve a crear la **BD de pruebas** (`TEST_DATABASE_URL`), aplica las migraciones y carga el usuario de prueba. No toca la de desarrollo |
 | `docker compose down` | Detiene Postgres (los datos quedan en el volumen `pgdata`) |
 | `docker compose down -v` | Detiene Postgres **y borra todos los datos** |
 
@@ -99,7 +104,7 @@ existe no lo toca) y se niega a correr con `NODE_ENV=production`.
 | `npm run lint` | ESLint sin advertencias permitidas |
 | `npm run typecheck` | Genera tipos de rutas de Next y ejecuta `tsc --noEmit` |
 | `npm test` | Pruebas unitarias (Vitest) |
-| `npm run test:integration` | Pruebas contra Postgres (necesita la BD levantada y migrada) |
+| `npm run test:integration` | Pruebas contra la BD de pruebas (`TEST_DATABASE_URL`; antes, `npm run db:test:reset`) |
 | `npm run check` | Los tres anteriores (lo mismo que exige el CI) |
 | `npm run build` | Build de producción |
 
@@ -304,6 +309,11 @@ DNI, móvil, fijo con `0`, comodines) y paginado.
 JavaScript (script fuera del repo): errores por campo sin perder lo escrito, alta, detalle,
 duplicado, búsqueda, DNI enmascarado en el listado, edición, eliminación, acceso sin sesión o con
 una cookie inventada (no crea nada) y el límite de 30 escrituras por minuto.
+- **BD de pruebas aparte**: las pruebas de integración y los recorridos corren contra
+`TEST_DATABASE_URL`, nunca contra la BD de desarrollo (antes dejaban contactos de prueba en ella).
+`db:test:reset` y las pruebas se niegan a correr si la variable falta, si el nombre no termina en
+`_test` o si es la misma BD que `DATABASE_URL` (probado con la variable ausente). Se comprobó
+contando filas que la BD de desarrollo queda igual después de `npm run test:integration`.
 - ⏳ Pruebas e2e en navegador (Playwright).
 
 ---

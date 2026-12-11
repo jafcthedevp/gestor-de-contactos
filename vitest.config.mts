@@ -4,6 +4,9 @@ import { defineConfig } from "vitest/config";
 
 const INTEGRATION_TESTS = "src/**/*.int.test.ts";
 
+// Variables de .env (en local) o del entorno (en CI).
+const fileEnv = loadEnv("", process.cwd(), "");
+
 export default defineConfig({
   resolve: {
     alias: {
@@ -20,7 +23,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: "unit",
-          include: ["src/**/*.test.ts"],
+          include: ["src/**/*.test.ts", "scripts/**/*.test.ts"],
           exclude: [INTEGRATION_TESTS],
         },
       },
@@ -29,8 +32,11 @@ export default defineConfig({
         test: {
           name: "integration",
           include: [INTEGRATION_TESTS],
-          // Variables de .env (en local) o del entorno (en CI). Necesitan una BD con las migraciones.
-          env: loadEnv("", process.cwd(), ""),
+          // Corren contra la BD de pruebas (`npm run db:test:reset`), nunca contra la de desarrollo:
+          // el código lee DATABASE_URL, así que aquí apunta a TEST_DATABASE_URL.
+          env: { ...fileEnv, DATABASE_URL: fileEnv.TEST_DATABASE_URL ?? "" },
+          // Antes de la primera prueba: se niega si TEST_DATABASE_URL falta o es la BD de desarrollo.
+          globalSetup: ["./scripts/lib/integration-global-setup.ts"],
           // Las pruebas comparten la BD: un archivo a la vez.
           fileParallelism: false,
         },

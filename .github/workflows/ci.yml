@@ -95,6 +95,13 @@ jobs:
     name: Pruebas de integración (Vitest + Postgres)
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      # Igual que en local: las pruebas usan una BD aparte que `db:test:reset` crea desde cero
+      # (prueba también ese script). Valores de ejemplo, como en .env.example.
+      TEST_DATABASE_URL: postgresql://ci:ci@localhost:5432/ci_test?schema=public
+      SEED_USER_EMAIL: prueba@example.com
+      SEED_USER_NAME: Usuario de Prueba
+      SEED_USER_PASSWORD: cambia-esta-clave-de-prueba
     services:
       postgres:
         image: postgres:17-alpine # misma versión que docker-compose.yml
@@ -116,7 +123,7 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      - run: npm run db:deploy
+      - run: npm run db:test:reset
       # Sesiones (crear, renovar, vencer, logout), índice único de usuarios, CHECK de la BD.
       - run: npm run test:integration
 
