@@ -160,8 +160,13 @@ describe("photoChangeSchema (R9, R10)", () => {
     expect(photoErrors({ photo: file(SPEC_PHOTO_MAX_BYTES + 1) })).toEqual({ photo: ["La foto pesa más de 2 MB"] });
   });
 
-  it("un archivo con nombre pero vacío es un error, no «sin foto»", () => {
-    expect(photoErrors({ photo: file(0) }).photo).toEqual(["El archivo está vacío"]);
+  it("un archivo de 0 bytes es «sin foto», llegue con el nombre que llegue", () => {
+    // Con JavaScript, React reconstruye el campo vacío como File(…, undefined): nombre "undefined".
+    for (const name of ["", "undefined", "foto.jpg"]) {
+      expect(photoChangeSchema.parse({ photo: new File([], name) }), name).toEqual({ kind: "keep" });
+    }
+    // Y no choca con «Quitar la foto»: no hay foto nueva.
+    expect(photoChangeSchema.parse({ photo: new File([], "undefined"), removePhoto: "true" })).toEqual({ kind: "remove" });
   });
 
   it("no se puede subir una foto y quitarla a la vez", () => {

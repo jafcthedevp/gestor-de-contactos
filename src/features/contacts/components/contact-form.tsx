@@ -11,7 +11,14 @@ import { PHOTO_ACCEPT_ATTRIBUTE, PHOTO_HELP_TEXT, PHOTO_MAX_BYTES, PHOTO_TOO_LAR
 import type { FieldErrors } from "@/lib/result";
 import type { ContactFormState } from "../actions";
 import { CONTACT_FIELD, type ContactFormValues } from "../form-data";
-import { CONTACT_TYPES, CONTACT_TYPE_LABELS, MAX_EMAILS, MAX_MOBILE_PHONES, REMOVE_PHOTO_VALUE } from "../schema";
+import {
+  CONTACT_TYPES,
+  CONTACT_TYPE_LABELS,
+  MAX_EMAILS,
+  MAX_MOBILE_PHONES,
+  PHOTO_EMPTY_MESSAGE,
+  REMOVE_PHOTO_VALUE,
+} from "../schema";
 
 type ContactFormAction = (state: ContactFormState, formData: FormData) => Promise<ContactFormState>;
 
@@ -215,7 +222,8 @@ function PhotoField({
   const id = useId();
   const fileInput = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState<string | null>(null);
-  const [tooLarge, setTooLarge] = useState(false);
+  /** Lo que se ve sin enviar: archivo vacío o demasiado grande. Se descarta antes de enviar. */
+  const [clientError, setClientError] = useState<string | null>(null);
   const [remove, setRemove] = useState(removeChecked);
 
   // Libera la URL temporal de la vista previa al cambiarla o al desmontar.
@@ -226,12 +234,14 @@ function PhotoField({
 
   function onChange(event: ChangeEvent<HTMLInputElement>) {
     const file = event.currentTarget.files?.[0];
-    const fits = file === undefined || file.size <= PHOTO_MAX_BYTES;
-    // Un archivo demasiado grande se descarta antes de enviar: el servidor lo rechazaría igual.
-    if (!fits) event.currentTarget.value = "";
-    setTooLarge(!fits);
-    setPreview(file !== undefined && fits ? URL.createObjectURL(file) : null);
-    if (file !== undefined && fits) setRemove(false);
+    // Un archivo vacío (el servidor lo tomaría como "sin foto") o demasiado grande (lo rechazaría)
+    // se descarta antes de enviar, con su aviso.
+    const error = clientPhotoError(file);
+    if (error !== null) event.currentTarget.value = "";
+    setClientError(error);
+    const accepted = file !== undefined && error === null;
+    setPreview(accepted ? URL.createObjectURL(file) : null);
+    if (accepted) setRemove(false);
   }
 
   function onRemoveChange(event: ChangeEvent<HTMLInputElement>) {
@@ -240,10 +250,10 @@ function PhotoField({
     if (!checked) return;
     if (fileInput.current !== null) fileInput.current.value = "";
     setPreview(null);
-    setTooLarge(false);
+    setClientError(null);
   }
 
-  const shownErrors = tooLarge ? [PHOTO_TOO_LARGE_MESSAGE, ...errors] : errors;
+  const shownErrors = clientError === null ? errors : [clientError, ...errors];
   const hasErrors = shownErrors.length > 0;
   // Lo que quedará al guardar: la foto elegida, la actual, o ninguna (se verá la inicial).
   const shownPhoto = remove ? null : (preview ?? currentPhotoUrl);
@@ -294,6 +304,14 @@ function PhotoField({
       <FieldErrorText id={`${id}-error`} errors={hasErrors ? shownErrors : undefined} />
     </fieldset>
   );
+}
+
+/** R9: lo que el navegador puede avisar sin enviar. El servidor lo revisa todo de nuevo. */
+function clientPhotoError(file: File | undefined): string | null {
+  if (file === undefined) return null;
+  if (file.size === 0) return PHOTO_EMPTY_MESSAGE;
+  if (file.size > PHOTO_MAX_BYTES) return PHOTO_TOO_LARGE_MESSAGE;
+  return null;
 }
 
 /** R13: dos opciones → botones de radio (se ven ambas sin abrir nada). */

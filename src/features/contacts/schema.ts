@@ -83,9 +83,12 @@ export type PhotoChange =
   | { readonly kind: "upload"; readonly file: File };
 
 /**
- * R9/R10. Campo de archivo: sin archivo elegido el navegador envía uno vacío y sin nombre
- * (`filename=""`), que significa "no subir nada". El peso se revisa aquí; el tipo real, las
- * dimensiones y la re-codificación, en el servidor. Los errores van al campo `photo`.
+ * R9/R10. Campo de archivo: sin archivo elegido el navegador envía uno de 0 bytes, que significa
+ * "no subir nada". No se mira el nombre: sin JavaScript llega como `filename=""`, pero con
+ * JavaScript React lo reconstruye en el servidor con `new File(chunks, undefined)` y llega
+ * llamado "undefined". Un archivo vacío que el usuario elija tampoco es una foto: el formulario lo
+ * avisa y lo descarta antes de enviar. El peso se revisa aquí; el tipo real, las dimensiones y la
+ * re-codificación, en el servidor. Los errores van al campo `photo`.
  */
 const photoFileSchema = z
   .unknown()
@@ -99,11 +102,7 @@ const photoFileSchema = z
       ctx.addIssue({ code: "custom", message: PHOTO_INVALID_MESSAGE });
       return z.NEVER;
     }
-    if (value.size === 0) {
-      if (value.name === "") return null;
-      ctx.addIssue({ code: "custom", message: PHOTO_EMPTY_MESSAGE });
-      return z.NEVER;
-    }
+    if (value.size === 0) return null;
     if (value.size > PHOTO_MAX_BYTES) {
       ctx.addIssue({ code: "custom", message: PHOTO_TOO_LARGE_MESSAGE });
       return z.NEVER;
