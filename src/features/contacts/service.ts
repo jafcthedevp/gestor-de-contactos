@@ -166,7 +166,13 @@ const listParamsSchema = z.object({
     .string({ error: "Búsqueda inválida" })
     .max(SEARCH_QUERY_MAX_LENGTH, { error: `La búsqueda admite hasta ${SEARCH_QUERY_MAX_LENGTH} caracteres` })
     .optional(),
-  type: z.enum(CONTACT_TYPES, { error: "Tipo inválido" }).optional(),
+  // Spec §5: filtro opcional. El buscador es un `<form method="get">` y la opción «Todos» envía
+  // `type=` (vacío): es lo mismo que no filtrar.
+  type: z
+    .string({ error: "Tipo inválido" })
+    .optional()
+    .transform((value) => (value === "" ? undefined : value))
+    .pipe(z.enum(CONTACT_TYPES, { error: "Tipo inválido" }).optional()),
   page: z.coerce.number({ error: "Página inválida" }).int({ error: "Página inválida" }).min(1, { error: "Página inválida" }).optional(),
 });
 

@@ -161,8 +161,16 @@ describe("listContacts (spec §5)", () => {
     );
   });
 
+  it("«Todos» en el buscador envía type vacío: es lo mismo que no filtrar", async () => {
+    pageMock.mockResolvedValue({ items: [], total: 0 });
+    const result = await listContacts({ q: "pena", type: "" });
+    expect(result.ok).toBe(true);
+    expect(pageMock).toHaveBeenCalledWith(expect.objectContaining({ type: null }));
+  });
+
   it.each([
     [{ page: "0" }],
+    [{ type: ["CLIENTE", "PROVEEDOR"] }],
     [{ page: "abc" }],
     [{ page: "1.5" }],
     [{ type: "OTRO" }],
