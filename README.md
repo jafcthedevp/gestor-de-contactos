@@ -6,8 +6,8 @@
 Sistema web para que una pequeña empresa gestione sus **clientes y proveedores** en lugar de
 hojas de cálculo: sin datos perdidos, sin contactos duplicados y solo para usuarios autorizados.
 
-> **Estado: en desarrollo.** Este README se actualiza en cada etapa. Lo marcado con ⏳ todavía
-> no existe en el código; no se documenta como hecho algo que no lo está.
+> **Estado: completo según [`docs/spec.md`](docs/spec.md).** Lo que quedó fuera, y por qué, está en
+> el alcance de la spec (§2) y en [Qué mejoraría con más tiempo](#qué-mejoraría-con-más-tiempo).
 
 | Documento | Contenido |
 | --- | --- |
@@ -118,7 +118,7 @@ Ahí también cambia su correo: pide la contraseña actual y cierra sus sesiones
 | `npm test` | Pruebas unitarias (Vitest) |
 | `npm run test:integration` | Pruebas contra la BD de pruebas (`TEST_DATABASE_URL`; antes, `npm run db:test:reset`) |
 | `npm run test:e2e` | Pruebas end-to-end con Playwright: construye la app de producción y la prueba en Chromium contra la BD de pruebas (antes, `npm run db:test:reset`) |
-| `npm run check` | Lint, tipos y pruebas unitarias (lo mismo que exige el CI) |
+| `npm run check` | Lint, tipos y pruebas unitarias; el CI exige esto y además integración, e2e y build |
 | `npm run build` | Build de producción |
 
 ---
@@ -385,9 +385,40 @@ corrieron 3 veces seguidas (24 de 24) para descartar pruebas inestables.
 
 ---
 
-## Qué mejoraría con más tiempo
+## Commits y Git
 
-*(Lista inicial; se completa al cerrar el proyecto.)*
+- **Un cambio por commit**, en español y con prefijo convencional (`feat:`, `fix:`, `docs:`, `test:`,
+  `refactor:`, `chore:`, `ci:`). El mensaje cita la regla que implementa, p. ej. "(R9, R10)".
+- **La spec va primero**: las reglas se escriben en un commit `docs(spec)` antes del código que las
+  implementa (p. ej. `835fe9d` antes de `8b2ac77`, para R16).
+- **Cada regla de negocio trae sus pruebas en el mismo commit.**
+- **Nada se sube sin revisar el diff**: el agente propone el commit y yo lo apruebo.
+- **El historial no se reescribe** (`--amend`, `rebase`, `push --force`): los errores quedan a la vista
+  y se corrigen con otro commit. El CI falló tres veces en `master`: el escaneo de secretos del primer
+  push (corregido en `4637217`), una dependencia vulnerable (`ce02fb0`) y una prueba demasiado lenta
+  para el runner (`85b9058`).
+- **Commits directos a `master`**, porque trabajé solo; el único pull request es de Dependabot. En un
+  equipo usaría ramas con revisión y `master` protegida.
+
+---
+
+## Lo que agregué por mi cuenta
+
+- **"Mi cuenta" (R16)**: cambiar el correo con la contraseña actual, lo que cierra las demás sesiones, y
+  hasta 2 móviles por usuario.
+- **Auditoría (R12)**: quién creó, editó o eliminó cada contacto, y qué cambió.
+- **Búsqueda sin tildes**, en cualquier orden y con ñ como n.
+- **Fotos tratadas como archivos hostiles (R9)**: tipo por *magic bytes*, rechazo de bombas de
+  descompresión sin decodificarlas, y re-codificación que elimina los metadatos (incluido el GPS).
+- **Límites de uso**: bloqueo tras 10 intentos de login fallidos y 30 escrituras por minuto por usuario.
+- **CI con 7 jobs** (calidad, unitarias, integración, e2e, migraciones, secretos y dependencias), más
+  CodeQL y Dependabot. Las Actions están fijadas por SHA y con permisos mínimos.
+- **Pruebas end-to-end en un navegador real**, que encontraron dos errores que las demás no veían.
+- **Pruebas de mutación hechas a mano**: rompí reglas a propósito para confirmar que las pruebas fallan.
+
+---
+
+## Qué mejoraría con más tiempo
 
 - Roles y permisos (p. ej. solo un administrador elimina contactos).
 - Recuperación de contraseña por correo.
