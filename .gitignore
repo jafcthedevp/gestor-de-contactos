@@ -47,3 +47,8 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Playwright (npm run test:e2e): resultados, trazas y reportes de cada ejecución
+/test-results/
+/playwright-report/
+/blob-report/

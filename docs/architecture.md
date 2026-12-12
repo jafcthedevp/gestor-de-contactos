@@ -129,6 +129,9 @@ prisma/
 └── seed.ts                     # usuario de prueba
 scripts/create-user.ts          # npm run user:create
 scripts/reset-test-db.ts        # npm run db:test:reset (BD de pruebas; salvaguardas en scripts/lib/test-database.ts)
+e2e/                            # Playwright (npm run test:e2e): auth, contacts y account .spec.ts
+e2e/support/                    # datos aleatorios, usuario propio por prueba, login y buscadores de lo visible
+playwright.config.ts            # build de producción en el puerto 3100 contra la BD de pruebas
 ```
 
 ### Reglas de dependencia (se hacen cumplir con ESLint + `server-only`)
@@ -176,7 +179,7 @@ Nunca se "traga" un error (`catch {}` vacío) ni se reemplaza por un valor inven
 | `migrations` | Postgres 17 de servicio: `prisma migrate deploy` desde cero + `migrate diff --exit-code` (falla si `schema.prisma` cambió sin migración) | ✅ activo |
 | `test` | Vitest: reglas puras (`lib/`, `schema.ts`), hash de contraseñas y servicios con el repositorio simulado | ✅ activo |
 | `integration` | `npm run db:test:reset` (crea la BD de pruebas desde cero y prueba ese script) y Vitest contra ella (`*.int.test.ts`): sesiones (crear, renovar, vencer, logout), contactos (alta, edición, eliminación lógica, auditoría, búsqueda, paginado), cuenta del usuario (móviles únicos entre usuarios, mínimo con la fila bloqueada, cambio de correo que cierra las demás sesiones), índices únicos y `CHECK` de la BD | ✅ activo |
-| `e2e` | Playwright: login, sesión persistente tras recargar, CRUD, acceso sin sesión bloqueado | ⏳ al final |
+| `e2e` | `npm run db:test:reset` → Playwright (Chromium) contra el build de producción y la BD de pruebas: acceso sin sesión bloqueado, credenciales incorrectas, sesión que sobrevive a recargar y a cerrar el navegador, logout que invalida la cookie, CRUD de contactos con validación y búsqueda, DNI duplicado, foto (subir, quitar, archivo vacío) y Mi cuenta (móviles, cambio de correo que cierra la otra sesión). Sube el informe con trazas si falla | ✅ activo |
 
 Además: `codeql.yml` (análisis estático de seguridad, gratis en repos públicos) y Dependabot
 para npm y para las propias Actions.

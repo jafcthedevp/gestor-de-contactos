@@ -29,7 +29,7 @@ hojas de cálculo: sin datos perdidos, sin contactos duplicados y solo para usua
 - [x] CRUD de contactos con auditoría, búsqueda sin tildes y paginado (+ pruebas de integración)
 - [x] Foto del contacto (R9, R10): subir, reemplazar y quitar; servida solo con sesión
 - [x] "Mi cuenta" (R16): cambiar el correo (con la contraseña actual) y hasta 2 móviles
-- [ ] ⏳ Pruebas end-to-end (Playwright)
+- [x] Pruebas end-to-end en un navegador real (Playwright, + job en CI)
 
 ---
 
@@ -70,6 +70,10 @@ npm run dev            # http://localhost:3000
 # Opcional: base de pruebas (TEST_DATABASE_URL), para correr las pruebas de integración
 npm run db:test:reset
 npm run test:integration
+
+# Opcional: pruebas end-to-end (construye la app y la arranca en el puerto 3100, contra la BD de pruebas)
+npx playwright install chromium   # una sola vez
+npm run test:e2e
 ```
 
 Las fotos de contactos se guardan en `STORAGE_DIR` (por defecto `./storage/photos`, se crea sola
@@ -113,7 +117,8 @@ Ahí también cambia su correo: pide la contraseña actual y cierra sus sesiones
 | `npm run typecheck` | Genera tipos de rutas de Next y ejecuta `tsc --noEmit` |
 | `npm test` | Pruebas unitarias (Vitest) |
 | `npm run test:integration` | Pruebas contra la BD de pruebas (`TEST_DATABASE_URL`; antes, `npm run db:test:reset`) |
-| `npm run check` | Los tres anteriores (lo mismo que exige el CI) |
+| `npm run test:e2e` | Pruebas end-to-end con Playwright: construye la app de producción y la prueba en Chromium contra la BD de pruebas (antes, `npm run db:test:reset`) |
+| `npm run check` | Lint, tipos y pruebas unitarias (lo mismo que exige el CI) |
 | `npm run build` | Build de producción |
 
 ---
@@ -277,6 +282,8 @@ antes del commit.
 | Leer y escribir las fotos con `fs` sin más | **Corregido tras un aviso del build**: Turbopack no sabía qué archivos se leían (la carpeta sale de `STORAGE_DIR`) e iba a copiar todo el proyecto al despliegue. Se marcó cada acceso con `turbopackIgnore`, como indica la documentación de Next; el build quedó sin avisos. |
 | Registrar con `console.error` que no se pudo borrar una foto vieja | **Corregido por ESLint** (`no-console`): en vez de desactivar la regla, se creó `server/log.ts`, que solo acepta un nombre de evento y campos de texto (la clave UUID y el código de error), nunca objetos con datos personales. |
 | Tomar el campo de foto vacío solo como archivo vacío | **Ampliado tras el recorrido de punta a punta**: el navegador envía `filename=""` (llega como archivo vacío), pero `fetch` de Node omite el nombre y llega como texto `""`, que se rechazaba. Las dos formas significan "sin foto"; se probó también con un cuerpo multipart armado como lo envía un navegador. |
+| Distinguir "sin foto" (archivo vacío **sin nombre**) de un archivo vacío elegido por el usuario | **Corregido tras fallar Playwright**: con JavaScript activo **no se podía crear ni editar un contacto sin foto**. React reconstruye el campo vacío en el servidor con `new File(chunks, undefined)` y llega llamado `"undefined"`, que se tomaba como archivo elegido y vacío. Los recorridos anteriores enviaban formularios sin JavaScript y no lo veían. Ahora cualquier archivo de 0 bytes es "sin foto", y el formulario avisa "El archivo está vacío" y lo descarta antes de enviar. |
+| Filtro «Todos» del buscador | **Corregido tras fallar Playwright**: el formulario `GET` envía `type=` vacío y el servidor respondía "Tipo inválido" en vez de buscar. **Elegir "Todos" con el botón Buscar no funcionaba**; los recorridos anteriores armaban la URL sin ese parámetro. Vacío ahora es lo mismo que no filtrar (prueba unitaria que falla sin el arreglo). |
 | Dejar el límite de cuerpo de las Server Actions por defecto | **Corregido**: es 1 MB y cortaba fotos válidas de hasta 2 MB. Se fija en `next.config.ts` a partir de la misma constante de R9 (`PHOTO_MAX_BYTES` + margen para el texto). |
 | Un solo móvil opcional para el usuario, en la columna `User.mobilePhone` (R16) | **Cambiado al implementarlo**: ante la pregunta de si se podía quitar el móvil, la regla pasó a hasta 2 móviles (principal y respaldo) y, desde el primero, siempre al menos uno. Se escribió primero en la spec y el modelo pasó a una tabla hija, porque con dos columnas la BD no puede impedir que dos usuarios compartan un número. |
 | Nombre de la migración con la hora del sistema (lo que hace `prisma migrate dev`) | **Corregido**: la migración anterior tiene una fecha adelantada, así que la nueva habría quedado ordenada **antes** que ella. Se creó con `--create-only` y se le dio un nombre posterior antes de aplicarla. |
@@ -364,7 +371,17 @@ contraseña incorrecta, y cambio de correo que deja abierta la sesión actual y 
 (confirmado en la BD: queda una sola sesión). Con una cookie que ya no es válida, la página responde
 200 con el armazón y redirige a `/login` dentro del stream, sin mostrar datos (igual que `/contacts`,
 por el prerender parcial).
-- ⏳ Pruebas e2e en navegador (Playwright).
+- **Pruebas end-to-end en navegador** (`npm run test:e2e`, Playwright con Chromium): 8 pruebas contra
+el build de producción y la BD de pruebas, con JavaScript activo (lo que los recorridos anteriores no
+cubrían). Sin sesión, las pantallas protegidas llevan al login; credenciales incorrectas; la cookie
+`__Host-sesion` (`HttpOnly`, `Secure`, `SameSite=Lax`, 30 días) sobrevive a recargar y a un navegador
+nuevo; cerrar sesión borra la cookie y la vieja ya no sirve. CRUD completo con error de DNI (foco en
+el campo, datos conservados), búsqueda sin tildes, DNI enmascarado y DNI duplicado. Foto real generada
+con sharp: se sirve como WebP 160×160 y deja de servirse (404) al quitarla. Mi cuenta, cada prueba con
+un usuario propio creado con `user:create`: mínimo de un móvil, respaldo que pasa a principal, número
+repetido, y cambio de correo que cierra la sesión del otro "dispositivo". Encontraron **dos errores
+reales** (foto con JavaScript y filtro «Todos», ver la tabla de correcciones). Sin reintentos: se
+corrieron 3 veces seguidas (24 de 24) para descartar pruebas inestables.
 
 ---
 
