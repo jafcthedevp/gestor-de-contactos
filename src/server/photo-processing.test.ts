@@ -1,3 +1,4 @@
+import { crc32, deflateSync } from "node:zlib";
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 import {
@@ -18,6 +19,32 @@ const BLUE = { r: 0, g: 0, b: 255 };
 /** Imagen de un color. Sin límite de píxeles: es el generador de la prueba, no el código probado. */
 function solid(width: number, height: number, background = RED) {
   return sharp({ create: { width, height, channels: 3, background }, limitInputPixels: false });
+}
+
+/**
+ * Bomba de descompresión: PNG completo y válido de `side`×`side` píxeles en escala de grises de 1 bit,
+ * todo negro, armado a mano. Pesa pocos KB pero son cientos de millones de píxeles al decodificarlo.
+ * No se genera con sharp: comprimir 20 000×20 000 en RGB tarda segundos (más que el límite de la
+ * prueba en el CI) y lo lento era el generador, no el código probado. Así tarda ~250 ms.
+ */
+function decompressionBombPng(side: number): Buffer {
+  const chunk = (type: string, data: Buffer): Buffer => {
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
+    const checksum = Buffer.alloc(4);
+    checksum.writeUInt32BE(crc32(body));
+    return Buffer.concat([length, body, checksum]);
+  };
+  const header = Buffer.alloc(13); // compresión, filtro y entrelazado: 0
+  header.writeUInt32BE(side, 0);
+  header.writeUInt32BE(side, 4);
+  header.writeUInt8(1, 8); // 1 bit por píxel
+  header.writeUInt8(0, 9); // escala de grises
+  const bytesPerRow = 1 + Math.ceil(side / 8); // byte de filtro + 8 píxeles por byte
+  const pixels = deflateSync(Buffer.alloc(bytesPerRow * side), { level: 9 });
+  const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  return Buffer.concat([signature, chunk("IHDR", header), chunk("IDAT", pixels), chunk("IEND", Buffer.alloc(0))]);
 }
 
 async function messageOf(input: Uint8Array): Promise<string | undefined> {
@@ -107,8 +134,10 @@ describe("processPhoto (R9)", () => {
   });
 
   it("rechaza una bomba de descompresión (pocos KB, millones de píxeles) sin decodificarla", async () => {
-    const bomb = await solid(20_000, 20_000).png({ compressionLevel: 9 }).toBuffer();
+    const bomb = decompressionBombPng(20_000);
     expect(bomb.length).toBeLessThan(SPEC_MAX_BYTES);
+    // Es una imagen real, no solo una cabecera: sharp la reconoce con sus 400 millones de píxeles.
+    expect(await sharp(bomb, { limitInputPixels: false }).metadata()).toMatchObject({ format: "png", width: 20_000, height: 20_000 });
     expect(await messageOf(bomb)).toBe(PHOTO_DIMENSIONS_MESSAGE);
   });
 
